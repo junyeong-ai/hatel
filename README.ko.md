@@ -147,10 +147,13 @@ mode = "raw"
   필요하며, 세션이 미상인 datapoint는 그대로 전달합니다(라벨을 절대 날조하지 않음).
 - **`projects`** / **`exclude_projects`** — 특정 프로젝트를 대상에서 제외합니다. 허용 목록(이것만
   전달) 또는 제외 목록(이것만 빼고 전달) 중 하나. 항목은 프로젝트의 **라벨**(git-root basename,
-  예: `acme`) 또는 고유 **키**(git-root 절대경로)로 매칭되므로, basename이 같은 두 저장소는
+  예: `my-app`) 또는 고유 **키**(git-root 절대경로)로 매칭되므로, basename이 같은 두 저장소는
   경로로 구분합니다. 배치의 프로젝트는 `session.id`로 조인하므로 `http/json`이 필요하며, 프로젝트를
   아직 확정할 수 없는 배치는 **fail-closed**(필터 대상으로 전달 안 함) — 시작 레이스에서 개인
-  프로젝트가 회사 컬렉터로 새지 않습니다. 두 키 모두 없으면 모든 프로젝트를 전달합니다.
+  프로젝트가 회사 컬렉터로 새지 않습니다. 세션 인덱스와의 단순 레이스(세션은 존재하나 아직 인덱스에
+  없음)인 배치는 **자신의** 세션이 인덱스에 도달할 때까지 보류했다가 전달하므로 — 무관한 세션의
+  도착은 아무 비용도 아닙니다 — 레이스로 잃는 것은 없고, 세션이 끝내 나타나지 않는 배치는(수 분
+  상한) 필터 대상에서 드롭되며 stderr에 집계됩니다. 두 키 모두 없으면 모든 프로젝트를 전달합니다.
 
 A/B는 두 토글이 아니라 **대상별 transform**입니다: 같은 endpoint에 둘 다 보내면 delta 메트릭이
 이중집계되므로, 중복 endpoint는 로드 시 거부합니다. 전달은 best-effort·fail-open입니다 — 느리거나
@@ -191,7 +194,7 @@ hatel init --insert --mode raw      # …byte-verbatim으로 전달
 | 명령어 | 용도 |
 |---|---|
 | `serve [--port 4318] [--all] [--project N]` | OTLP/HTTP 리시버 + 라이브 세션별 롤업. 서브에이전트가 실행되면 서브에이전트별 토큰/비용 분해를 포함. |
-| `report [--window 30d] [--format md\|text\|json] [--project N] [--kind K] [--top K]` | 롤링 윈도우에 대해 집계 — 그룹별: 레코드 수와 각 Kind의 `measures` 합계 — 그리고 비용 스냅샷. 대시보드용 `--format json`; `--top 0`은 모든 그룹 표시; `--kind K`는 등록된 단일 Kind로 롤업을 한정하고 비용 스냅샷을 생략. |
+| `report [--window 30d] [--format md\|text\|json] [--project N] [--kind K] [--top K] [--filter f=v]` | 롤링 윈도우에 대해 집계 — 그룹별: 레코드 수와 각 Kind의 `measures` 합계 — 그리고 비용 스냅샷. 대시보드용 `--format json`; `--top 0`은 모든 그룹 표시; `--kind K`는 등록된 단일 Kind로 롤업을 한정하고 비용 스냅샷을 생략; `--filter field=value`(반복 가능, `--kind` 필요)는 해당 필드가 값과 일치하는 레코드만 남김 — 예: `spec` 필드로 특정 스펙의 게이트 결과만; redact 필드는 원본 값으로 매칭(저장과 동일하게 해시됨). |
 | `init [--scope user\|project\|local] [--print] [--remove] [--insert [--mode raw\|enriched]]` | `settings.json`에 텔레메트리 env + 라이프사이클 훅을 연결(또는 해제) — 멱등적·비파괴적·원자적. `--print`는 managed settings용 블록을 출력. `--insert`는 기존 기업 엔드포인트를 export 타겟으로 캡처하고 Claude Code를 hatel로 repoint. |
 | `service [--remove] [--print]` | 빈틈 없는 수집을 위해 리시버를 launchd/systemd 사용자 서비스로 설치/제거(`serve --all` 실행). `--print`는 유닛 출력. |
 | `doctor` | 와이어링을 검증하고 정책상의 빈틈을 정직하게 보고(아래 참조). |
@@ -230,7 +233,7 @@ Kind(이를 포함하지 않은 `emit` Kind)를 에러가 아니라 행 없음�
 | `HATEL_CONFIG` | `config.toml` 경로 재정의(`[[export]]` 대상) |
 | `HATEL_PLUGINS` | 플러그인 TOML 경로, OS 경로 구분자(`:` Unix, `;` Windows) |
 | `HATEL_ROTATE_BYTES` | JSONL 로테이션 임계값(기본 10 MB) |
-| `HATEL_RETENTION_DAYS` | 비용 스냅샷 보존 기간(기본 90, 최대 100000) |
+| `HATEL_RETENTION_DAYS` | 저장되는 모든 것의 보존 기간 — 비용 스냅샷, 회전된 ledger 아카이브, SQLite 행(기본 90, 최대 100000); 리시버가 매일 정리하며 활성 ledger 파일은 절대 건드리지 않음 |
 | `HATEL_DISABLED=1` | 훅을 no-op으로 전환 |
 | `HATEL_STRICT=1` | 허용 목록 밖의 페이로드 키에 대해 (조용히 드롭하지 않고) 에러 |
 | `HATEL_TESTING=1` | 쓰기를 `_test/` 하위 디렉터리로 리다이렉트 |
