@@ -1,0 +1,6 @@
+# GitHub-hosted runner labels that actionlint's built-in list does not know yet. actionlint only
+# accepts unknown labels declared here, so each entry stays until actionlint recognizes it.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
+    - ubuntu-26.04-arm
