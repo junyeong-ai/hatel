@@ -133,7 +133,9 @@ measures = ["output_tokens", "input_tokens", "cache_read_tokens", "cache_creatio
 # `project` is injected by the hook from the cwd; it is never mapped here. `prompt_id` names the
 # turn an event belongs to, so one request's tool calls, subagents, memory loads and compactions
 # group together under `--group-by prompt_id`. An event raised before any prompt carries none and
-# is not given one.
+# is not given one. A lifecycle event marks a turn boundary, not an entity: `SessionStart`,
+# `SubagentStart` and `SubagentStop` fire again on resume, so check how often an event fires per
+# entity before binding a Kind that counts it.
 
 # A returning tool call fires exactly one of these two, so the pair writes one record per call and
 # `ok` distinguishes them. A call blocked before it ran fires neither — `PreToolUse` alone marks

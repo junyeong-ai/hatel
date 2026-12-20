@@ -878,8 +878,10 @@ mod tests {
     /// A store's number is how a build tells which layout it holds, so a layout change that keeps
     /// the number reaches a build as the first statement that fails on the other layout. When this
     /// fails because the layout changed, give the new layout the next `DATABASE_VERSION`, add a
-    /// command that converts the layout it replaces in place, and record the new fingerprint. An
-    /// edit that leaves the layout as it was, such as spacing, records the new fingerprint alone.
+    /// command that converts the layout it replaces in place in one transaction, have
+    /// `scripts/install.sh` run it before it restarts the receiver, and record the new fingerprint.
+    /// An edit that leaves the layout as it was, such as spacing, records the new fingerprint
+    /// alone. Hooks never convert data.
     #[test]
     fn each_layout_has_its_own_number() {
         let layout = [crate::catalog::SCHEMA, SCHEMA, crate::outbox::SCHEMA].concat();
