@@ -203,8 +203,11 @@ fn launchd_plists(label: &str, exe: &Path, log: &Path) -> Vec<String> {
 }
 
 /// The plists earlier releases wrote for `exe` (v0.1.0 to v0.3.0, v0.4.0 to v0.18.1, then v0.19.0):
-/// one still byte-equal to them is hatel's own and unedited. Changing [`launchd_plist`] adds the rendering it
-/// replaces here, which `the_plist_this_build_writes_is_pinned` enforces.
+/// one still byte-equal to them is hatel's own and unedited. Changing [`launchd_plist`] adds the
+/// rendering it replaces here, with a copy in
+/// `a_plist_is_classified_by_what_wrote_it_and_for_which_binary`.
+/// `the_plist_this_build_writes_is_pinned` fails on the change but cannot see the move, and without
+/// it every installed unit reads as hand-edited.
 #[cfg(target_os = "macos")]
 fn earlier_launchd_plists(label: &str, exe: &Path, log: &Path) -> Vec<String> {
     let exe_xml = xml_escape(&exe.display().to_string());
@@ -483,8 +486,11 @@ fn systemd_units(exe: &Path) -> Vec<String> {
 }
 
 /// The units earlier releases wrote for `exe` (v0.1.0 to v0.3.0, v0.4.0 to v0.18.1, then v0.19.0):
-/// one still byte-equal to them is hatel's own and unedited. Changing [`systemd_unit`] adds the rendering it
-/// replaces here, which `the_systemd_unit_this_build_writes_is_pinned` enforces.
+/// one still byte-equal to them is hatel's own and unedited. Changing [`systemd_unit`] adds the
+/// rendering it replaces here, with a copy in
+/// `a_unit_is_classified_by_what_wrote_it_and_for_which_binary`.
+/// `the_systemd_unit_this_build_writes_is_pinned` fails on the change but cannot see the move, and
+/// without it every installed unit reads as hand-edited.
 #[cfg(target_os = "linux")]
 fn earlier_systemd_units(exe: &Path) -> Vec<String> {
     let exec = systemd_exec_arg(&exe.display().to_string());
