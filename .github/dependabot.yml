@@ -8,11 +8,11 @@ updates:
       time: "06:00"
       timezone: Asia/Seoul
     open-pull-requests-limit: 10
-    # A week's cooldown keeps routine bumps on the weekly cadence while skipping the
-    # first days after a release — the window where yanked or compromised versions
-    # are most likely to be caught upstream.
+    # A day's cooldown takes the newest releases while skipping their first hours, when a
+    # broken or compromised version may not have been yanked yet. `zizmor.yml` holds the same
+    # minimum.
     cooldown:
-      default-days: 7
+      default-days: 1
     labels:
       - dependencies
       - rust
@@ -37,7 +37,7 @@ updates:
       timezone: Asia/Seoul
     open-pull-requests-limit: 5
     cooldown:
-      default-days: 7
+      default-days: 1
     labels:
       - dependencies
       - github-actions
