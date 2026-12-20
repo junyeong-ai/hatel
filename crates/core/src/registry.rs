@@ -681,6 +681,34 @@ mod tests {
         assert!(added.reads(&current) && current.reads(&added));
     }
 
+    /// A ledger stores each contract beside its identifier and refuses one whose definition no
+    /// longer hashes to it, so a build that serializes the same definition differently reads
+    /// nothing an earlier build stored. When this fails, leave a new attribute out of the
+    /// serialized form while it is absent (`skip_serializing_if`), which keeps every identifier;
+    /// any other change needs a new format prefix and a reader for the identifiers already stored.
+    /// Replacing the pinned identifiers would hide that break, not fix it.
+    #[test]
+    fn a_stored_contract_keeps_its_identifier() {
+        for (definition, schema_id) in [
+            (
+                "name = \"k\"\nfields = { thing = { type = \"any\" } }\ngroup_key = \"thing\"",
+                "v2:0020a794f522326cb481f183b94d24561a322282638fad84c4764342002d8924",
+            ),
+            (
+                "name = \"team.state\"\nmode = \"snapshot\"\nversion = 2\nidentity = \"id\"\n\
+                 group_key = \"id\"\nmeasures = [\"took\"]\nredact = [\"who\"]\n\
+                 [fields]\nid = { type = \"string\", required = true }\n\
+                 who = { type = \"string\" }\ntook = { type = \"number\", unit = \"s\" }\n\
+                 count = { type = \"integer\" }\nok = { type = \"boolean\" }\n\
+                 items = { type = \"array\" }\nextra = { type = \"object\" }",
+                "v2:5108153a49c993fc09a8a56b7897f6a469ed77811ceb7bb06c704d4c03b64ac7",
+            ),
+        ] {
+            let spec = KindSpec::from_raw(toml::from_str(definition).unwrap()).unwrap();
+            assert_eq!(spec.schema_id, schema_id, "{definition}");
+        }
+    }
+
     fn reg_with_kind() -> Registry {
         let mut reg = Registry::new();
         reg.add_kind(
