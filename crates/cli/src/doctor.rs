@@ -50,8 +50,61 @@ impl Status {
     }
 }
 
+/// What a finding judged. Programs match on it, so a released name stays while messages are
+/// reworded.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Check {
+    RepositorySettings,
+    TelemetryEnabled,
+    MetricsExporter,
+    LogsExporter,
+    OtlpEndpoint,
+    OtlpProtocol,
+    SessionIdMetric,
+    DetailedTracing,
+    Traces,
+    NativeCoverage,
+    ReceiverReachable,
+    ReceiverBuild,
+    ReceiverConfig,
+    ReceiverStore,
+    ReceiverStorage,
+    ReceiverCosts,
+    Forwarding,
+    ForwardingDropped,
+    ForwardingWithheld,
+    HookCoverage,
+    HookAsync,
+    HookBinary,
+    HookBuild,
+    HookBinding,
+    KindActivity,
+    SessionProject,
+    StateDir,
+    StateDirAccess,
+    InvalidVariable,
+    SplitEnvironment,
+    ConfigFile,
+    Plugins,
+    StoredKinds,
+    LedgerWrites,
+    LedgerUsage,
+    KindRetention,
+    CostBaseline,
+    CodexSessions,
+    ExportConfig,
+    ExportDestination,
+    ExportUnredacted,
+    ExportPermissions,
+    ExportProtocol,
+    ExportRoute,
+    Deliveries,
+}
+
 #[derive(Debug, Serialize)]
 struct Finding {
+    code: Check,
     message: String,
     status: Status,
 }
@@ -74,23 +127,24 @@ impl Section {
             findings: Vec::new(),
         }
     }
-    fn push(&mut self, status: Status, message: impl Into<String>) {
+    fn push(&mut self, code: Check, status: Status, message: impl Into<String>) {
         self.findings.push(Finding {
+            code,
             message: message.into(),
             status,
         });
     }
-    fn ok(&mut self, message: impl Into<String>) {
-        self.push(Status::Ok, message);
+    fn ok(&mut self, code: Check, message: impl Into<String>) {
+        self.push(code, Status::Ok, message);
     }
-    fn fail(&mut self, message: impl Into<String>) {
-        self.push(Status::Fail, message);
+    fn fail(&mut self, code: Check, message: impl Into<String>) {
+        self.push(code, Status::Fail, message);
     }
-    fn warn(&mut self, message: impl Into<String>) {
-        self.push(Status::Warn, message);
+    fn warn(&mut self, code: Check, message: impl Into<String>) {
+        self.push(code, Status::Warn, message);
     }
-    fn note(&mut self, message: impl Into<String>) {
-        self.push(Status::Note, message);
+    fn note(&mut self, code: Check, message: impl Into<String>) {
+        self.push(code, Status::Note, message);
     }
 }
 
@@ -157,9 +211,27 @@ pub(crate) fn report(local: bool) -> Report {
     report_repository_telemetry(&mut native, &files);
     // Must be `otlp` specifically — `console`/`none` parse as healthy but never reach this
     // receiver.
-    check_env(&mut native, &env, "CLAUDE_CODE_ENABLE_TELEMETRY", Some("1"));
-    check_env(&mut native, &env, "OTEL_METRICS_EXPORTER", Some("otlp"));
-    check_env(&mut native, &env, "OTEL_LOGS_EXPORTER", Some("otlp"));
+    check_env(
+        &mut native,
+        Check::TelemetryEnabled,
+        &env,
+        "CLAUDE_CODE_ENABLE_TELEMETRY",
+        Some("1"),
+    );
+    check_env(
+        &mut native,
+        Check::MetricsExporter,
+        &env,
+        "OTEL_METRICS_EXPORTER",
+        Some("otlp"),
+    );
+    check_env(
+        &mut native,
+        Check::LogsExporter,
+        &env,
+        "OTEL_LOGS_EXPORTER",
+        Some("otlp"),
+    );
     check_endpoint_present(&mut native, &env);
     advise_protocol(&mut native, &env);
     advise_session_id(&mut native, &env);
@@ -187,11 +259,14 @@ pub(crate) fn report(local: bool) -> Report {
 
     let mut storage = Section::new("storage", "storage:");
     match writable(&cfg.state_dir) {
-        Ok(()) => storage.ok(format!("state dir writable: {}", cfg.state_dir.display())),
-        Err(e) => storage.fail(format!(
-            "state dir not writable ({}): {e}",
-            cfg.state_dir.display()
-        )),
+        Ok(()) => storage.ok(
+            Check::StateDir,
+            format!("state dir writable: {}", cfg.state_dir.display()),
+        ),
+        Err(e) => storage.fail(
+            Check::StateDir,
+            format!("state dir not writable ({}): {e}", cfg.state_dir.display()),
+        ),
     }
     advise_private_state_dir(&mut storage, &cfg.state_dir);
     report_invalid_variables(&mut storage, &invalid, &settings_env);
@@ -199,10 +274,16 @@ pub(crate) fn report(local: bool) -> Report {
     report_registry(&mut storage, &settings, &cfg, &registry);
     match hatel_core::sink::write_readiness(&cfg.database()) {
         Ok(()) => report_usage(&mut storage, &cfg, &registry),
-        Err(error) => storage.fail(format!("SQLite is not ready for writes: {error}")),
+        Err(error) => storage.fail(
+            Check::LedgerWrites,
+            format!("SQLite is not ready for writes: {error}"),
+        ),
     }
     if let Err(error) = hatel_core::cost::read_snapshot(&cfg.state_dir) {
-        storage.fail(format!("cost baseline unreadable: {error}"));
+        storage.fail(
+            Check::CostBaseline,
+            format!("cost baseline unreadable: {error}"),
+        );
     }
 
     let mut sections = if local {
@@ -227,16 +308,16 @@ pub(crate) fn report(local: bool) -> Report {
                     state.destination, state.status, state.records
                 );
                 if matches!(state.status.as_str(), "failed" | "expired" | "capacity") {
-                    deliveries.warn(message);
+                    deliveries.warn(Check::Deliveries, message);
                 } else {
-                    deliveries.note(message);
+                    deliveries.note(Check::Deliveries, message);
                 }
             }
             sections.push(deliveries);
         }
         Err(error) => {
             let mut deliveries = Section::new("deliveries", "durable local-record deliveries:");
-            deliveries.fail(error.to_string());
+            deliveries.fail(Check::Deliveries, error.to_string());
             sections.push(deliveries);
         }
         _ => {}
@@ -298,7 +379,10 @@ fn report_hooks(
     let managed_only = cs::managed_hooks_only(files);
 
     if covered.len() == total {
-        sec.ok(format!("all {total} lifecycle events invoke `hatel-hook`"));
+        sec.ok(
+            Check::HookCoverage,
+            format!("all {total} lifecycle events invoke `hatel-hook`"),
+        );
     } else if !covered.is_empty() {
         // Partial coverage, reported before the "blocked" case so it is never masked.
         let missing: Vec<&str> = wiring
@@ -311,13 +395,17 @@ fn report_hooks(
         } else {
             "; re-run `hatel init`"
         };
-        sec.fail(format!(
-            "only {}/{total} events wired — missing {}{remedy}",
-            covered.len(),
-            missing.join(", ")
-        ));
+        sec.fail(
+            Check::HookCoverage,
+            format!(
+                "only {}/{total} events wired — missing {}{remedy}",
+                covered.len(),
+                missing.join(", ")
+            ),
+        );
     } else if cs::hook_wired_but_blocked(files) {
         sec.fail(
+            Check::HookCoverage,
             "a hook invokes `hatel-hook` but is BLOCKED by allowManagedHooksOnly — \
              deploy it as a MANAGED hook (IT/MDM) or no events are captured",
         );
@@ -327,9 +415,10 @@ fn report_hooks(
         } else {
             "\n    wire it with `hatel init`"
         };
-        sec.fail(format!(
-            "no hook invokes `hatel-hook` — events are not captured{remedy}"
-        ));
+        sec.fail(
+            Check::HookCoverage,
+            format!("no hook invokes `hatel-hook` — events are not captured{remedy}"),
+        );
     }
 
     // Collection is not the only thing at stake: a hook wired before asynchronous wiring existed
@@ -342,11 +431,14 @@ fn report_hooks(
         .map(|(ev, _)| *ev)
         .collect::<Vec<_>>();
     if !blocking.is_empty() {
-        sec.warn(format!(
-            "{} wired synchronously — the session waits for the hook each time; \
+        sec.warn(
+            Check::HookAsync,
+            format!(
+                "{} wired synchronously — the session waits for the hook each time; \
              re-run `hatel init` to wire it asynchronously",
-            blocking.join(", ")
-        ));
+                blocking.join(", ")
+            ),
+        );
     }
 
     // Only an absolute path names the binary Claude Code runs; a bare name resolves through the
@@ -360,21 +452,27 @@ fn report_hooks(
             continue;
         }
         if !p.exists() {
-            sec.fail(format!(
-                "wired hook `{cmd}` is missing on disk — re-run `hatel init` to repoint it"
-            ));
+            sec.fail(
+                Check::HookBinary,
+                format!(
+                    "wired hook `{cmd}` is missing on disk — re-run `hatel init` to repoint it"
+                ),
+            );
             continue;
         }
         let (status, message) = hook_build_finding(&cmd, cs::wired_hook_build(&cmd));
-        sec.push(status, message);
+        sec.push(Check::HookBuild, status, message);
     }
     // A plugin can bind any event string, but `init` only wires the events hatel knows how to wire;
     // a binding outside that set never fires, so the plugin's Kind would silently collect nothing.
     for ev in cs::unwireable_bindings(registry) {
-        sec.fail(format!(
-            "a plugin binds `{ev}`, which hatel does not wire — that binding never fires \
+        sec.fail(
+            Check::HookBinding,
+            format!(
+                "a plugin binds `{ev}`, which hatel does not wire — that binding never fires \
              (the event isn't in the supported set; remove it or use a supported event)"
-        ));
+            ),
+        );
     }
 }
 
@@ -428,7 +526,7 @@ fn report_registry(
     // schemas it did not supply and prescribe an edit that would go on being ignored.
     let source = cfg.plugin_source.label();
     if let Err(e) = settings {
-        sec.fail(e.to_string());
+        sec.fail(Check::ConfigFile, e.to_string());
         return;
     }
     // The strict build is what every read path performs, so its verdict is the one that decides
@@ -436,14 +534,23 @@ fn report_registry(
     // registry for the comparison below, which stays informative even with one plugin broken.
     match hatel_core::schema::build_registry(cfg) {
         Ok(_) => match cfg.plugins.len() {
-            0 => sec.note(format!("no plugin schemas configured ({source})")),
-            n => sec.ok(format!("{n} plugin schema(s) from {source}")),
+            0 => sec.note(
+                Check::Plugins,
+                format!("no plugin schemas configured ({source})"),
+            ),
+            n => sec.ok(
+                Check::Plugins,
+                format!("{n} plugin schema(s) from {source}"),
+            ),
         },
-        Err(e) => sec.fail(format!("plugin schema from {source}: {e}")),
+        Err(e) => sec.fail(Check::Plugins, format!("plugin schema from {source}: {e}")),
     }
     match UnreadableKinds::detect(registry, cfg) {
-        Err(e) => sec.fail(format!("cannot enumerate stored Kinds: {e}")),
-        Ok(Some(unreadable)) => sec.warn(unreadable.to_string()),
+        Err(e) => sec.fail(
+            Check::StoredKinds,
+            format!("cannot enumerate stored Kinds: {e}"),
+        ),
+        Ok(Some(unreadable)) => sec.warn(Check::StoredKinds, unreadable.to_string()),
         Ok(None) => {}
     }
 }
@@ -483,20 +590,18 @@ fn advise_dormant_bindings(
     for (kind, evs) in bound_kinds {
         let active = hatel_core::sink::last_written(cfg, kind).is_some_and(|t| t >= since);
         if !active {
-            sec.note(format!(
-                "{} → {kind}: wired, but no records in the last {DORMANT_WINDOW_DAYS}d — \
+            sec.note(
+                Check::KindActivity,
+                format!(
+                    "{} → {kind}: wired, but no records in the last {DORMANT_WINDOW_DAYS}d — \
                  either the event hasn't fired, or its payload no longer matches the binding",
-                evs.join(", ")
-            ));
+                    evs.join(", ")
+                ),
+            );
         }
     }
 }
 
-/// Report the configured egress destinations and — decisively — whether the OTel stream actually
-/// reaches this receiver. Export forwards *from* the receiver, so a configured export does nothing
-/// if the endpoint bypasses hatel; that, and an invalid config file, are hard failures. The
-/// egress-privacy and enriched-protocol notes are advisory. Returns `None` when no export is
-/// configured — no section, no failure.
 /// Whether a receiver answers where Claude Code pushes, which build it is, and whether it writes the
 /// store this process reads. Native metrics and logs are push-only, so nothing listening means they
 /// are dropped, not deferred; and a receiver keeps the binary and the configuration it started
@@ -528,15 +633,15 @@ fn report_receiver(
         match receiver::probe(&authority) {
             receiver::Probe::Receiver(id) => {
                 if let Some(error) = &id.storage_error {
-                    sec.fail(format!("receiver at {authority} cannot write records: {error}"));
+                    sec.fail(Check::ReceiverStorage, format!("receiver at {authority} cannot write records: {error}"));
                 }
                 if let Some(error) = &id.cost_error {
-                    sec.fail(format!("receiver at {authority} cannot persist costs; repair the baseline and restart: {error}"));
+                    sec.fail(Check::ReceiverCosts, format!("receiver at {authority} cannot persist costs; repair the baseline and restart: {error}"));
                 }
                 if id.version == ours {
-                    sec.ok(format!("receiver at {authority} is this build ({ours})"));
+                    sec.ok(Check::ReceiverBuild, format!("receiver at {authority} is this build ({ours})"));
                 } else {
-                    sec.warn(format!(
+                    sec.warn(Check::ReceiverBuild, format!(
                         "receiver at {authority} is build {}, not this build ({ours}) — it keeps \
                          the binary it started from; `hatel service --restart`, or restart your \
                          `serve`",
@@ -546,7 +651,7 @@ fn report_receiver(
                 if let (Some(theirs), Some(ours)) = (&id.config, Settings::path())
                     && *theirs != ours
                 {
-                    sec.warn(format!(
+                    sec.warn(Check::ReceiverConfig, format!(
                         "receiver at {authority} read {} when it started, but this process reads {} \
                          — HATEL_CONFIG or {DEFAULT_CONFIG_VAR} differs between them, so their \
                          plugins, export destinations and [storage] can differ",
@@ -557,7 +662,7 @@ fn report_receiver(
                 if let (Some(theirs), Some(store)) = (id.storage, &store)
                     && theirs != *store
                 {
-                    sec.warn(format!(
+                    sec.warn(Check::ReceiverStore, format!(
                         "receiver at {authority} writes {} with {}, but this process reads {} \
                          with {} — the receiver reads config.toml when it starts, so restart it \
                          after an edit (`hatel service --restart`), and a storage or \
@@ -572,17 +677,17 @@ fn report_receiver(
                     report_forwarding(&mut sec, &authority, forwarding);
                 }
             }
-            receiver::Probe::Foreign => sec.note(format!(
+            receiver::Probe::Foreign => sec.note(Check::ReceiverReachable, format!(
                 "something answers at {authority} but not as a hatel receiver — a build from \
                  before {}, or another collector",
                 receiver::IDENTITY_SINCE
             )),
-            receiver::Probe::Unreachable(e) if authority.starts_with("[::1]:") => sec.warn(format!(
+            receiver::Probe::Unreachable(e) if authority.starts_with("[::1]:") => sec.warn(Check::ReceiverReachable, format!(
                 "nothing listens at {authority} ({e}) — the receiver binds 127.0.0.1, so point the \
                  endpoint at http://127.0.0.1:{}",
                 authority.trim_start_matches("[::1]:")
             )),
-            receiver::Probe::Unreachable(e) => sec.warn(format!(
+            receiver::Probe::Unreachable(e) => sec.warn(Check::ReceiverReachable, format!(
                 "nothing listens at {authority} ({e}) — native metrics and logs are dropped until \
                  a receiver runs: `hatel serve --all` now, or `hatel service` for gap-free collection"
             )),
@@ -602,15 +707,15 @@ fn report_forwarding(sec: &mut Section, authority: &str, forwarding: &receiver::
             .as_deref()
             .map_or_else(String::new, |f| format!(" (last: {f})"));
         match (d.delivered, d.failed) {
-            (0, 0) => sec.note(format!(
+            (0, 0) => sec.note(Check::Forwarding, format!(
                 "receiver at {authority} has forwarded nothing to {} since it started",
                 d.endpoint
             )),
-            (delivered, 0) => sec.ok(format!(
+            (delivered, 0) => sec.ok(Check::Forwarding, format!(
                 "receiver at {authority} forwarded {delivered} batch(es) to {} since it started",
                 d.endpoint
             )),
-            (_, failed) => sec.warn(format!(
+            (_, failed) => sec.warn(Check::Forwarding, format!(
                 "receiver at {authority}: {failed} of {sent} batch(es) forwarded to {} since it \
                  started failed and were not retried{last}",
                 d.endpoint
@@ -618,17 +723,20 @@ fn report_forwarding(sec: &mut Section, authority: &str, forwarding: &receiver::
         }
     }
     if forwarding.dropped_queue_full > 0 {
-        sec.warn(format!(
+        sec.warn(Check::ForwardingDropped, format!(
             "receiver at {authority} dropped {} batch(es) because a destination's queue was full",
             forwarding.dropped_queue_full
         ));
     }
     if forwarding.dropped_unattributed > 0 {
-        sec.note(format!(
-            "receiver at {authority} withheld {} batch(es) from project-filtered destinations \
+        sec.note(
+            Check::ForwardingWithheld,
+            format!(
+                "receiver at {authority} withheld {} batch(es) from project-filtered destinations \
              because their sessions were never attributed to a project",
-            forwarding.dropped_unattributed
-        ));
+                forwarding.dropped_unattributed
+            ),
+        );
     }
 }
 
@@ -637,19 +745,25 @@ fn report_forwarding(sec: &mut Section, authority: &str, forwarding: &receiver::
 /// env, where hooks ignore it with a note on stderr.
 fn report_invalid_variables(sec: &mut Section, here: &[InvalidVariable], env: &cs::Env) {
     for var in here {
-        sec.fail(format!(
-            "{}={:?} in this process: {}; `serve`, `report`, `kinds` and `emit` fail here, and \
+        sec.fail(
+            Check::InvalidVariable,
+            format!(
+                "{}={:?} in this process: {}; `serve`, `report`, `kinds` and `emit` fail here, and \
              `service` refuses to install or restart, until it is fixed or unset",
-            var.name, var.value, var.reason
-        ));
+                var.name, var.value, var.reason
+            ),
+        );
     }
     let settings_env = |key: &str| env.get(key).map(|(value, _)| value.into());
     for var in hatel_core::config::invalid_variables(&settings_env) {
-        sec.fail(format!(
-            "{}={:?} in the {} settings.json env: {}; hooks ignore it until it is fixed or \
+        sec.fail(
+            Check::InvalidVariable,
+            format!(
+                "{}={:?} in the {} settings.json env: {}; hooks ignore it until it is fixed or \
              removed there",
-            var.name, var.value, env[var.name].1, var.reason
-        ));
+                var.name, var.value, env[var.name].1, var.reason
+            ),
+        );
     }
 }
 
@@ -663,15 +777,18 @@ fn advise_split_environment(
     env: &cs::Env,
 ) {
     for var in hatel_core::config::storage_overrides(process) {
-        sec.note(format!(
-            "{var} replaces config.toml's [storage] value in this process only; the service's \
+        sec.note(
+            Check::SplitEnvironment,
+            format!(
+                "{var} replaces config.toml's [storage] value in this process only; the service's \
              receiver, and hooks unless Claude Code's environment carries it, use the file's \
              value or the default"
-        ));
+            ),
+        );
     }
     let settings_env = |key: &str| env.get(key).map(|(value, _)| value.into());
     for var in hatel_core::config::storage_overrides(&settings_env) {
-        sec.note(format!(
+        sec.note(Check::SplitEnvironment, format!(
             "{var} in the {} settings.json env replaces config.toml's [storage] value for hooks \
              but not for the service's receiver — set it under [storage] instead",
             env[var].1
@@ -682,9 +799,9 @@ fn advise_split_environment(
     for var in location {
         if let Some((value, scope)) = env.get(var).filter(|(value, _)| !value.is_empty()) {
             if cs::repository_scope(scope) && var.starts_with("XDG_") {
-                sec.note(format!("{var} in the {scope} settings.json env is ignored by Claude Code; configure storage in config.toml"));
+                sec.note(Check::SplitEnvironment, format!("{var} in the {scope} settings.json env is ignored by Claude Code; configure storage in config.toml"));
             } else {
-                sec.note(format!(
+                sec.note(Check::SplitEnvironment, format!(
                     "{var}={value} in the {scope} settings.json env applies to hooks and not to the \
                      service's receiver, so they can read another config.toml or write another state \
                      dir — remove it there"
@@ -740,7 +857,7 @@ fn report_codex(cfg: &Config, local: bool) -> Option<Section> {
             .map(PathBuf::from)
             .or_else(|| Some(cs::home_dir()?.join(".codex")))
             .filter(|home| !local && home.join("sessions").is_dir())?;
-        sec.note(format!(
+        sec.note(Check::CodexSessions, format!(
             "sessions in {} are not recorded; to record their tokens and tool calls, add this to \
              {} and run `hatel service --restart`:\n    [codex]\n    home = {:?}",
             home.display(),
@@ -750,25 +867,34 @@ fn report_codex(cfg: &Config, local: bool) -> Option<Section> {
         return Some(sec);
     };
     match codex::Coverage::of(cfg, home) {
-        Err(e) => sec.fail(format!(
-            "[codex] home {} holds no readable sessions: {e}",
-            home.display()
-        )),
+        Err(e) => sec.fail(
+            Check::CodexSessions,
+            format!(
+                "[codex] home {} holds no readable sessions: {e}",
+                home.display()
+            ),
+        ),
         Ok(coverage) if coverage.overdue() => {
             let changed = coverage
                 .through
                 .and_then(|through| jiff::Timestamp::try_from(through).ok())
                 .map_or(String::new(), |t| format!(" changed since {t:.0} and"));
-            sec.warn(format!(
-                "{} session file(s) in {}{changed} may be missing from the ledger — a receiver \
+            sec.warn(
+                Check::CodexSessions,
+                format!(
+                    "{} session file(s) in {}{changed} may be missing from the ledger — a receiver \
                  records them: `hatel serve --all` now, or `hatel service`. A first reading takes \
                  minutes; past that, the log of a running receiver names the file or record it \
                  cannot read, and a newer build may read it",
-                coverage.unread,
-                home.display()
-            ));
+                    coverage.unread,
+                    home.display()
+                ),
+            );
         }
-        Ok(_) => sec.ok(format!("sessions in {} are recorded", home.display())),
+        Ok(_) => sec.ok(
+            Check::CodexSessions,
+            format!("sessions in {} are recorded", home.display()),
+        ),
     }
     Some(sec)
 }
@@ -782,11 +908,16 @@ const USAGE_KINDS: usize = 5;
 fn report_usage(sec: &mut Section, cfg: &Config, registry: &hatel_core::Registry) {
     let usage = match hatel_core::sink::usage(cfg) {
         Ok(usage) => usage,
-        Err(e) => return sec.fail(format!("cannot measure the ledger: {e}")),
+        Err(e) => {
+            return sec.fail(
+                Check::LedgerUsage,
+                format!("cannot measure the ledger: {e}"),
+            );
+        }
     };
     for kind in cfg.kind_retention_days.keys() {
         if registry.kind(kind).is_none() && !usage.records.iter().any(|(held, _)| held == kind) {
-            sec.warn(format!(
+            sec.warn(Check::KindRetention, format!(
                 "[storage.kinds.\"{kind}\"] names no Kind a loaded schema declares or the ledger \
                  holds, so its retention applies to nothing — check the name"
             ));
@@ -808,12 +939,15 @@ fn report_usage(sec: &mut Section, cfg: &Config, registry: &hatel_core::Registry
             usage.records.len() - USAGE_KINDS
         ));
     }
-    sec.note(format!(
-        "the ledger holds {total} record(s) in {} on disk: {} — \
+    sec.note(
+        Check::LedgerUsage,
+        format!(
+            "the ledger holds {total} record(s) in {} on disk: {} — \
          `[storage.kinds.\"<Kind>\"] retention_days` keeps one Kind for its own number of days",
-        size(usage.bytes),
-        most.join(", ")
-    ));
+            size(usage.bytes),
+            most.join(", ")
+        ),
+    );
 }
 
 fn size(bytes: u64) -> String {
@@ -842,13 +976,18 @@ fn advise_unattributed_sessions(sec: &mut Section, cfg: &Config) {
     if without == 0 {
         return;
     }
-    sec.note(format!(
+    sec.note(Check::SessionProject, format!(
         "{without}/{} recorded sessions have no project — only work in a repository has one — so \
          their cost and records read as unattributed rather than under a project",
         sessions.len()
     ));
 }
 
+/// Report the configured egress destinations and — decisively — whether the OTel stream actually
+/// reaches this receiver. Export forwards *from* the receiver, so a configured export does nothing
+/// if the endpoint bypasses hatel; that, and an invalid config file, are hard failures. The
+/// egress-privacy and enriched-protocol notes are advisory. Returns `None` when no export is
+/// configured — no section, no failure.
 fn report_export(
     env: &cs::Env,
     settings: &hatel_core::Result<Settings>,
@@ -862,9 +1001,10 @@ fn report_export(
     let export = match ExportConfig::from_settings(resolved) {
         Ok(c) => c,
         Err(e) => {
-            sec.fail(format!(
-                "export config is invalid ({e}) — `serve` will refuse to start"
-            ));
+            sec.fail(
+                Check::ExportConfig,
+                format!("export config is invalid ({e}) — `serve` will refuse to start"),
+            );
             return Some(sec);
         }
     };
@@ -884,23 +1024,27 @@ fn report_export(
             .unwrap_or_default();
         let signals: std::collections::BTreeSet<_> =
             t.signals.iter().map(|signal| signal.as_str()).collect();
-        sec.note(format!(
-            "{} ({}{}{}; signals={signals:?}; kinds={:?})",
-            t.endpoint,
-            t.mode.as_str(),
-            filter,
-            headers,
-            t.kinds
-        ));
+        sec.note(
+            Check::ExportDestination,
+            format!(
+                "{} ({}{}{}; signals={signals:?}; kinds={:?})",
+                t.endpoint,
+                t.mode.as_str(),
+                filter,
+                headers,
+                t.kinds
+            ),
+        );
     }
     // Egress is the one place data leaves the host, and hatel does not redact the forwarded body.
     if export.targets.iter().any(|t| !t.signals.is_empty()) {
-        sec.warn("egress forwards selected native OTLP signals off this host — hatel does not redact those bodies");
+        sec.warn(Check::ExportUnredacted, "egress forwards selected native OTLP signals off this host — hatel does not redact those bodies");
     }
     // The config writer sets owner-only permissions (0o600) on Unix; Windows has no mode-bit
     // equivalent here, so a config holding auth headers deserves an honest heads-up.
     if cfg!(windows) && export.targets.iter().any(|t| !t.headers.is_empty()) {
         sec.warn(
+            Check::ExportPermissions,
             "this export config carries auth headers, and on Windows hatel cannot restrict \
              the config file's permissions — protect it with file ACLs",
         );
@@ -924,7 +1068,7 @@ fn report_export(
         let key = otlp_protocol_variable(env, signal);
         let proto = env.get(&key).map(|(v, _)| v.as_str());
         if proto != Some("http/json") && checked.insert(key.clone()) {
-            sec.warn(format!(
+            sec.warn(Check::ExportProtocol, format!(
                 "enriched/filtered export needs http/json input — {key} is {} → those targets skip that signal's batches",
                 proto.unwrap_or("unset")
             ));
@@ -963,20 +1107,23 @@ fn report_route(sec: &mut Section, signal: Option<&str>, endpoint: Option<EnvEnt
     let at = signal.map(|s| format!("{s} ")).unwrap_or_default();
     match endpoint {
         Some((endpoint, _)) if cs::is_local_receiver(endpoint) => {
-            sec.ok(format!(
-                "{at}OTel is routed through this receiver — export has a stream to forward"
-            ));
+            sec.ok(
+                Check::ExportRoute,
+                format!(
+                    "{at}OTel is routed through this receiver — export has a stream to forward"
+                ),
+            );
         }
         Some((endpoint, scope)) if *scope == "managed" => {
-            sec.fail(format!(
+            sec.fail(Check::ExportRoute, format!(
                 "{at}endpoint is managed-locked to {endpoint} — OTel can't be routed through hatel, so export forwards nothing (only the hook ledger is available)"
             ));
         }
         Some((endpoint, scope)) if *scope == "process" => {
-            sec.fail(format!("{at}OTel goes directly to {endpoint} (from this process), bypassing this receiver — configure config.toml [[export]] and repoint the launch environment"));
+            sec.fail(Check::ExportRoute, format!("{at}OTel goes directly to {endpoint} (from this process), bypassing this receiver — configure config.toml [[export]] and repoint the launch environment"));
         }
         Some((endpoint, scope)) => {
-            sec.fail(format!(
+            sec.fail(Check::ExportRoute, format!(
                 "{at}OTel goes directly to {endpoint} (from {scope}), bypassing this receiver — export forwards nothing; run `hatel init --insert` to route it through hatel"
             ));
         }
@@ -984,7 +1131,7 @@ fn report_route(sec: &mut Section, signal: Option<&str>, endpoint: Option<EnvEnt
         // advisory, since an unset endpoint falls back to the OTel default rather than a definite
         // bypass — don't double-fail it.
         None => {
-            sec.warn(format!(
+            sec.warn(Check::ExportRoute, format!(
                 "{at}OTLP endpoint is unset — run `hatel init` to point it explicitly at this receiver"
             ));
         }
@@ -992,19 +1139,19 @@ fn report_route(sec: &mut Section, signal: Option<&str>, endpoint: Option<EnvEnt
 }
 
 /// Push a ✓/✗ finding for an env key (a hard requirement).
-fn check_env(sec: &mut Section, env: &cs::Env, key: &str, want: Option<&str>) {
+fn check_env(sec: &mut Section, check: Check, env: &cs::Env, key: &str, want: Option<&str>) {
     match env.get(key) {
         Some((val, scope)) if want.is_none_or(|w| cs::telemetry_matches(key, val, w)) => {
-            sec.ok(format!("{key}={val} (from {scope})"));
+            sec.ok(check, format!("{key}={val} (from {scope})"));
         }
         Some((val, scope)) => {
-            sec.fail(format!(
-                "{key}={val} (from {scope}); expected {}",
-                want.unwrap()
-            ));
+            sec.fail(
+                check,
+                format!("{key}={val} (from {scope}); expected {}", want.unwrap()),
+            );
         }
         None => {
-            sec.fail(format!("{key} unset"));
+            sec.fail(check, format!("{key} unset"));
         }
     }
 }
@@ -1031,7 +1178,7 @@ fn report_repository_telemetry(sec: &mut Section, files: &[cs::ScopeFile]) {
             })
             .collect();
         if !ignored.is_empty() {
-            sec.warn(format!("{} in {} are ignored by Claude Code 2.1.282+; configure native telemetry in your shell, user or managed settings", ignored.join(", "), file.path.display()));
+            sec.warn(Check::RepositorySettings, format!("{} in {} are ignored by Claude Code 2.1.282+; configure native telemetry in your shell, user or managed settings", ignored.join(", "), file.path.display()));
         }
     }
 }
@@ -1046,12 +1193,12 @@ fn check_endpoint_present(sec: &mut Section, env: &cs::Env) {
                     matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
                 });
                 if valid {
-                    sec.ok(format!("{signal_name} OTLP endpoint={value} (from {scope})"));
+                    sec.ok(Check::OtlpEndpoint, format!("{signal_name} OTLP endpoint={value} (from {scope})"));
                 } else {
-                    sec.fail(format!("{signal_name} OTLP endpoint from {scope} must be an absolute HTTP(S) URL"));
+                    sec.fail(Check::OtlpEndpoint, format!("{signal_name} OTLP endpoint from {scope} must be an absolute HTTP(S) URL"));
                 }
             }
-            None => sec.fail(format!("no {signal_name} OTLP endpoint set (set OTEL_EXPORTER_OTLP_ENDPOINT or its per-signal override)")),
+            None => sec.fail(Check::OtlpEndpoint, format!("no {signal_name} OTLP endpoint set (set OTEL_EXPORTER_OTLP_ENDPOINT or its per-signal override)")),
         }
     }
 }
@@ -1110,25 +1257,34 @@ fn report_protocol(
 ) {
     match value {
         Some((v, scope)) if v == "http/json" => {
-            sec.ok(format!("{key}=http/json (from {scope})"));
+            sec.ok(
+                Check::OtlpProtocol,
+                format!("{key}=http/json (from {scope})"),
+            );
         }
         Some((v, scope)) if local => {
-            sec.fail(format!(
-                "{key}={v} (from {scope}); the local receiver only decodes http/json"
-            ));
+            sec.fail(
+                Check::OtlpProtocol,
+                format!("{key}={v} (from {scope}); the local receiver only decodes http/json"),
+            );
         }
         Some((v, scope)) => {
-            sec.warn(format!(
-                "{key}={v} (from {scope}); http/json is required for the local receiver"
-            ));
+            sec.warn(
+                Check::OtlpProtocol,
+                format!("{key}={v} (from {scope}); http/json is required for the local receiver"),
+            );
         }
         None if local => {
-            sec.fail(format!("{key} unset; the local receiver needs http/json"));
+            sec.fail(
+                Check::OtlpProtocol,
+                format!("{key} unset; the local receiver needs http/json"),
+            );
         }
         None => {
-            sec.warn(format!(
-                "{key} unset; set it to http/json for the local receiver"
-            ));
+            sec.warn(
+                Check::OtlpProtocol,
+                format!("{key} unset; set it to http/json for the local receiver"),
+            );
         }
     }
 }
@@ -1144,7 +1300,7 @@ fn advise_detailed_tracing(sec: &mut Section, env: &cs::Env) {
         .get("ENABLE_BETA_TRACING_DETAILED")
         .is_some_and(|(value, _)| cs::env_enabled(value));
     if detailed && !cs::is_local_receiver(endpoint) {
-        sec.warn(format!(
+        sec.warn(Check::DetailedTracing, format!(
             "ENABLE_BETA_TRACING_DETAILED with BETA_TRACING_ENDPOINT={endpoint} (from {scope}): \
              where detailed beta tracing is active, Claude Code sends its logs and traces there \
              instead of the OTLP exporters, so this receiver gets no native events"
@@ -1180,9 +1336,10 @@ fn advise_traces(sec: &mut Section, env: &cs::Env, export: Option<&ExportConfig>
             .any(|t| t.signals.contains(&OtlpSignal::Traces))
     });
     if relayed {
-        sec.ok("traces reach this receiver, which relays them to the destinations selecting `traces` and stores none");
+        sec.ok(Check::Traces, "traces reach this receiver, which relays them to the destinations selecting `traces` and stores none");
     } else {
         sec.warn(
+            Check::Traces,
             "Claude Code exports traces to this receiver, which stores none and refuses them \
              while no [[export]] destination selects `traces` — add `traces` to a destination's \
              signals, or set OTEL_EXPORTER_OTLP_TRACES_ENDPOINT to a trace collector",
@@ -1192,11 +1349,17 @@ fn advise_traces(sec: &mut Section, env: &cs::Env, export: Option<&ExportConfig>
 
 fn advise_session_id(sec: &mut Section, env: &cs::Env) {
     match env.get("OTEL_METRICS_INCLUDE_SESSION_ID") {
-        Some((v, scope)) if v == "false" => sec.warn(format!(
-            "OTEL_METRICS_INCLUDE_SESSION_ID=false (from {scope}): per-session/project \
+        Some((v, scope)) if v == "false" => sec.warn(
+            Check::SessionIdMetric,
+            format!(
+                "OTEL_METRICS_INCLUDE_SESSION_ID=false (from {scope}): per-session/project \
              attribution is impossible — hatel drops these session-less metrics rather than guess."
-        )),
-        _ => sec.ok("session.id included in metrics (default on)"),
+            ),
+        ),
+        _ => sec.ok(
+            Check::SessionIdMetric,
+            "session.id included in metrics (default on)",
+        ),
     }
 }
 
@@ -1243,13 +1406,13 @@ fn advise_native_coverage(sec: &mut Section, env: &cs::Env, cfg: &Config) {
     );
     let silent: Vec<&(String, i64)> = due.iter().filter(|(s, _)| !native.contains(s)).collect();
     let Some((latest, _)) = silent.iter().max_by_key(|(_, first)| *first) else {
-        sec.ok(format!(
+        sec.ok(Check::NativeCoverage, format!(
             "native telemetry arrived from all {} session(s) that recorded responses in the last 24h",
             due.len()
         ));
         return;
     };
-    sec.warn(format!(
+    sec.warn(Check::NativeCoverage, format!(
         "{} of {} session(s) that recorded responses in the last 24h sent no native telemetry here \
          (latest: {latest}) — their cost and native events are missing, and their tokens are only \
          in `{}`. Server-managed settings from a Team or Enterprise organization outrank every \
@@ -1287,7 +1450,7 @@ fn advise_private_state_dir(sec: &mut Section, dir: &Path) {
     };
     let mode = meta.permissions().mode() & 0o777;
     if mode & 0o077 != 0 {
-        sec.warn(format!(
+        sec.warn(Check::StateDirAccess, format!(
             "state dir is open to other local users (mode {mode:o}) — its ledger, session index \
              and transcript positions name repositories and sessions; `chmod 700 {dir:?}` keeps \
              them private"
@@ -1964,7 +2127,11 @@ mod tests {
 
     fn report_with(status: Status) -> Report {
         let mut sec = Section::new("native_telemetry", "native telemetry (settings.json env):");
-        sec.push(status, "CLAUDE_CODE_ENABLE_TELEMETRY=1 (from user)");
+        sec.push(
+            Check::TelemetryEnabled,
+            status,
+            "CLAUDE_CODE_ENABLE_TELEMETRY=1 (from user)",
+        );
         let ok = status != Status::Fail;
         Report {
             ok,
@@ -1987,9 +2154,10 @@ mod tests {
     }
 
     #[test]
-    fn json_serializes_statuses_as_stable_names_and_skips_presentation() {
+    fn json_serializes_checks_and_statuses_as_stable_names_and_skips_presentation() {
         let value = serde_json::to_value(report_with(Status::Fail)).unwrap();
         let finding = &value["sections"][0]["findings"][0];
+        assert_eq!(finding["code"], "telemetry_enabled");
         assert_eq!(finding["status"], "fail", "snake_case status, not a glyph");
         assert_eq!(value["sections"][0]["name"], "native_telemetry");
         assert!(

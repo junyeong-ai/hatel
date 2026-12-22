@@ -187,6 +187,8 @@ enum Command {
     },
     /// Verify the settings.json wiring and report policy gaps.
     Doctor {
+        /// Print the report as JSON. A script matches a finding by its `code` and `status`; the
+        /// message is prose and is reworded.
         #[arg(long)]
         json: bool,
         /// Inspect local recording, schemas and deliveries without Claude Code wiring checks.

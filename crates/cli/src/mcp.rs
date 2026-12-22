@@ -264,7 +264,7 @@ impl HatelMcp {
 
     #[tool(
         title = "Diagnose the wiring",
-        description = "Verify the Claude Code ↔ collector wiring. `ok: false` means a hard requirement failed; each section's findings carry a status (ok / fail / warn / note) and the message names the gap and its fix. `snippet` is the managed-settings paste block. Same JSON as `hatel doctor --json`.",
+        description = "Verify the Claude Code ↔ collector wiring. `ok: false` means a hard requirement failed; each section's findings carry a `code` naming what was checked, a status (ok / fail / warn / note) and a message naming the gap and its fix; match on `code`, since messages are reworded. `snippet` is the managed-settings paste block. Same JSON as `hatel doctor --json`.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn doctor(
