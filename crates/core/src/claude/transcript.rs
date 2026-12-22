@@ -13,11 +13,12 @@
 //! session's next turn or its end reads every remembered transcript along with its own.
 
 use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom, Write as _};
+use std::io::{BufReader, Seek, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::jsonl::{self, FileId};
 use crate::registry::Registry;
 use crate::{Config, Payload, ProjectRef, make_envelope};
 
@@ -142,35 +143,30 @@ pub fn read(
         return Ok(Read::default());
     }
     file.seek(SeekFrom::Start(start)).map_err(io)?;
-    let mut reader = BufReader::new(file);
-    let mut offset = start;
-    let mut line = Vec::new();
     let mut batch = Vec::new();
     let mut outcome = Read::default();
-    loop {
-        line.clear();
-        let length = reader.read_until(b'\n', &mut line).map_err(io)?;
-        // A line without its newline is still being written; the next read starts there.
-        let complete = line.last() == Some(&b'\n');
-        if complete {
-            offset += length as u64;
-            match response(&line, cfg, registry, project) {
-                Line::Response(env) => batch.push(*env),
-                Line::Unreadable => outcome.unreadable += 1,
-                Line::Other => {}
-            }
-        }
-        if batch.len() >= crate::sink::WRITE_BATCH || (!complete && !batch.is_empty()) {
-            outcome.recorded += sink.write_new(&batch)?.records;
-            batch.clear();
-            Position::save(&positions, transcript, identity, offset);
-        }
-        if !complete {
-            break;
-        }
-    }
-    if offset > start {
+    let mut record = |batch: &mut Vec<crate::Envelope>, offset| {
+        let written = match batch.as_slice() {
+            [] => 0,
+            batch => sink.write_new(batch)?.records,
+        };
+        batch.clear();
         Position::save(&positions, transcript, identity, offset);
+        crate::Result::Ok(written)
+    };
+    let offset = jsonl::complete_lines(transcript, BufReader::new(file), start, |line, offset| {
+        match response(line, cfg, registry, project) {
+            Line::Response(env) => batch.push(*env),
+            Line::Unreadable => outcome.unreadable += 1,
+            Line::Other => {}
+        }
+        if batch.len() >= crate::sink::WRITE_BATCH {
+            outcome.recorded += record(&mut batch, offset)?;
+        }
+        Ok(())
+    })?;
+    if offset > start {
+        outcome.recorded += record(&mut batch, offset)?;
     }
     Ok(outcome)
 }
@@ -292,32 +288,6 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack
         .windows(needle.len())
         .any(|window| window == needle)
-}
-
-/// The file a position was measured in, so a transcript replaced under the same path is read from
-/// its start instead of from an offset into different content. Where the platform names no file
-/// identity (outside Unix), only a transcript shorter than its position is read again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FileId {
-    device: u64,
-    inode: u64,
-}
-
-impl FileId {
-    #[cfg(unix)]
-    fn of(metadata: &std::fs::Metadata) -> Option<Self> {
-        use std::os::unix::fs::MetadataExt;
-        Some(Self {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-        })
-    }
-
-    #[cfg(not(unix))]
-    fn of(_: &std::fs::Metadata) -> Option<Self> {
-        None
-    }
 }
 
 /// How far a transcript has been read: the byte after the last complete line recorded.

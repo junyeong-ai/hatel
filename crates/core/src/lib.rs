@@ -9,6 +9,7 @@ pub mod claude;
 pub mod config;
 pub mod cost;
 pub mod export;
+pub mod jsonl;
 pub mod model;
 pub mod outbox;
 pub mod pii;
