@@ -27,9 +27,10 @@ clap = { version = "4.6", features = ["derive"] }
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "signal", "time", "sync"] }
 axum = "0.8"
 # The MCP stdio server (`hatel mcp`): the official protocol SDK, so the wire format
-# tracks the evolving spec rather than a hand-rolled JSON-RPC subset. `transport-io`
-# (stdio) is not a default feature; `server` + `macros` (the tool router) are.
-rmcp = { version = "3.16.0", features = ["transport-io"] }
+# tracks the evolving spec rather than a hand-rolled JSON-RPC subset: `server`, `macros` (the
+# tool router) and `transport-io` (stdio). Its default features add `chrono`, which is
+# unmaintained (RUSTSEC-2026-0543), and hashing nothing here calls.
+rmcp = { version = "3.16.0", default-features = false, features = ["macros", "server", "transport-io"] }
 # Receiver-only HTTP client for OTLP egress (the `serve` forward path). rustls so an https
 # downstream works without a system OpenSSL; no `json`/default features — we POST raw bytes.
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2"] }
