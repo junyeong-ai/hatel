@@ -839,29 +839,6 @@ fn an_undeclared_kind_says_when_retention_removes_it() {
     assert_eq!(expires_by(&cfg), removed_by);
 }
 
-#[test]
-fn skill_version_tracks_the_workspace_version() {
-    // SKILL.md ships version-locked with the binaries in every release archive; its
-    // frontmatter `version` (kept for install-time tracking — not an official skill
-    // field) and the version its body tells the agent to compare against `hatel --version`
-    // must move with `workspace.package.version`. This gate makes forgetting either bump a
-    // loud failure instead of silent drift.
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.claude/skills/hatel/SKILL.md");
-    let text = std::fs::read_to_string(&path).expect("SKILL.md readable");
-    let version = env!("CARGO_PKG_VERSION");
-    let frontmatter = format!("version: {version}");
-    assert!(
-        text.lines().any(|l| l.trim() == frontmatter),
-        "SKILL.md frontmatter must carry `{frontmatter}` (the workspace version)"
-    );
-    let body = format!("This skill targets {version}.");
-    assert!(
-        text.contains(&body),
-        "SKILL.md body must state `{body}` (the workspace version)"
-    );
-}
-
 /// A cost row for `sid` with `tokens`, last heard at `ts`.
 fn cost_row(sid: &str, tokens: i64, ts: &str) -> hatel_core::cost::CostRow {
     hatel_core::cost::CostRow {

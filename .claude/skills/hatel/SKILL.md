@@ -1,15 +1,13 @@
 ---
 name: hatel
-version: 0.32.0
 description: Records and queries local telemetry with hatel, including custom domain Kinds, check executions, state snapshots, Claude Code cost and token usage, Codex token usage and tool calls, instruction loads, duration percentiles, individual records over fixed before/after periods, storage diagnosis, disk usage and retention, and selective downstream delivery including Claude Code traces. Use when configuring hatel, investigating missing measurements, or reporting recorded usage and outcomes.
 allowed-tools: Bash(hatel report *) Bash(hatel records *) Bash(hatel kinds *) Bash(hatel doctor *) Bash(hatel deliveries *)
 ---
 
 # Hatel
 
-This skill targets 0.32.0. `hatel <command> --help` and `hatel kinds --json` state the installed
-contract. This file holds what they do not: what cannot be undone, how to read an answer, and where
-a setting belongs.
+`hatel <command> --help` and `hatel kinds --json` state the installed contract. This file holds what
+they do not: what cannot be undone, how to read an answer, and where a setting belongs.
 
 ## Cannot be undone
 
@@ -41,26 +39,16 @@ hatel report --kind memory --group-by file_path --since 2026-11-01 --until 2026-
 hatel records --kind check --filter outcome=failed --limit 0
 ```
 
+- Each Kind's `description`, in every JSON answer, says what a record is and what its figures do not
+  say. Read it before adding or comparing figures, and pass on the limits that bear on the answer.
 - Read `sum` with `valid_count`, `missing_count` and `invalid_count`. `—` is unmeasured, `0` is a
   measured zero, and `7 (1/3)` sums one measured record of three.
-- Cost has two bases. `cost` is lifetime session totals selected by last activity;
-  `claude.api_request` is what requests cost in the period. Both are estimates, not invoices, and a
-  `session` cache-write estimate is a forecast: never add it to either.
-- `claude.response` counts the tokens of conversation responses. It lacks side requests (compaction,
-  summaries, titles) and describes the same requests as `claude.api_request`, so never add the two.
-- `codex.response` counts the tokens of every Codex response and has no cost: never derive one. Its
-  `input_tokens` includes the cached part, which `claude.response` keeps apart, so compare the two
-  only after adding `cache_read_tokens` and `cache_creation_tokens` there.
-- `branch` on `claude.response` follows the agent's working directory, not the files a request
-  changed: an approximate split. Under `--relate`, the `null` group is cost attributed to no branch.
-  Report it beside the branches, never spread over them. Scope branch questions with `--project`,
-  since names repeat across repositories. A `session` start's `branch` does not split that session's
-  `cost`.
+- The `cost` section is lifetime session totals selected by last activity, not what was spent in the
+  period; `claude.api_request` is the period's. Both are estimates, not invoices.
+- Scope branch questions with `--project`, since names repeat across repositories. Under `--relate`,
+  the `null` group is what no branch is known for: report it beside the branches.
 - A snapshot Kind reports each entity's latest state within the period. Entities unchanged in the
   period are absent, so it is not an inventory.
-- `tool` duration ends when the call returns, which for a background command is its acceptance. An
-  absent `memory` record does not mean the file was absent from context. `subagent` labels can
-  include Claude Code's internal agents.
 - Derive no idle time, saved time or ROI from these numbers.
 
 ## Record a signal
@@ -86,12 +74,14 @@ entries; `HATEL_PLUGINS` replaces the whole list for one process, so never set i
 [[kind]]
 name = "team.deploy"
 version = 1
+description = "One record per deploy attempt, a rolled back one included."
 fields = { service = { type = "string", required = true }, outcome = { type = "string", required = true }, duration_s = { type = "number", unit = "s" } }
 group_key = "service"
 measures = ["duration_s"]
 ```
 
-List fields that identify a person under `redact`: they are hashed before storage. For state, add
+Say in `description` what a record is and how its figures could mislead: every answer carries it, and
+rewording it changes no contract. List fields that identify a person under `redact`: they are hashed before storage. For state, add
 `mode = "snapshot"` and an `identity` naming a required string field. Changing a field's type, unit
 or redaction, requiring a new field, or changing a snapshot's identity leaves earlier records
 counted but unread. When meaning changes, raise `version`.
@@ -108,14 +98,9 @@ counted but unread. When meaning changes, raise `version`.
   or an upgrade, run `hatel service --restart`. A running MCP server keeps its build: after an
   upgrade, reconnect through `/mcp` → `hatel` → `Reconnect`; the conversation stays open. Do not
   restart a live service only to test.
-- Codex sessions are recorded once `config.toml` names the Codex home, and nothing is set in Codex.
-  Ask before adding it: the receiver then records past sessions inside the retention period too.
-
-  ```toml
-  [codex]
-  home = "/absolute/path/.codex"
-  ```
-
+- Codex sessions are recorded once `config.toml` names the Codex home; `hatel doctor` prints the
+  lines. Ask before adding them: the receiver then records past sessions inside the retention period
+  too.
 - A destination takes local records only for the `kinds` it lists:
 
   ```toml

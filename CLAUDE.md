@@ -1,8 +1,8 @@
 # CLAUDE.md
 
-hatel is a local telemetry ledger with Claude Code and Codex adapters; `README.en.md` (en) and `README.md`
-(ko) describe the product. An invariant is documented beside the code that holds it: module docs,
-item comments and `crates/core/core.toml`. This file holds what is decided before that code is open.
+hatel is a local telemetry ledger with Claude Code and Codex adapters. An invariant is documented
+beside the code that holds it: module docs, item comments and `crates/core/core.toml`. This file
+holds what is decided before that code is open.
 
 ## Verify
 
@@ -22,7 +22,7 @@ cargo audit   # after a dependency update; no CI job runs it
 
 ## Cannot be undone once released
 
-Installed ledgers belong to users, and no test catches the first two.
+Installed ledgers belong to users, and no test catches new code that breaks the first two.
 
 - Only SQLite opens the ledger's files. Closing any other descriptor on them releases the process's
   POSIX locks while its connections are still open, and concurrent writers can then corrupt it.
@@ -32,18 +32,18 @@ Installed ledgers belong to users, and no test catches the first two.
   not sent. Every configuration, schema and MCP argument struct carries
   `#[serde(deny_unknown_fields)]`, since a misspelled filter key would otherwise send what it was
   written to hold back.
-- Pushing a `v*` tag publishes a release.
+- Pushing a `v*` tag publishes a release. Tag a commit only after its CI run passed: a local run
+  covers one platform.
 
 ## Design
 
 - `crates/hook` and `crates/core` take no async runtime or HTTP stack: the hook is spawned on every
-  lifecycle event. The receiver, CLI and MCP server live in `crates/cli`.
-- Claude Code specifics stay in `crates/core/src/claude` and `crates/cli/src/claude`, and Codex
-  specifics in `crates/cli/src/codex`.
+  lifecycle event.
+- Code that knows one agent's formats stays in that agent's module.
 - Never fabricate a missing signal. Absent, zero, invalid and unreadable stay distinct from storage
   to output, and a gap is reported rather than filled.
-- A new question is a query option, not a schema edit: every schema change leaves another contract
-  in users' ledgers.
+- A new question is a query option, not a schema edit: every change to a Kind's fields leaves
+  another contract in users' ledgers.
 - An option or command lands in the CLI and its MCP tool through one function, and in both READMEs
-  and the skill where a user needs it.
-- Comments state rationale and constraints, never the history of edits.
+  and the skill where a user needs it. What a reader must know to use a Kind's figures goes in its
+  `description`, which every answer carries: a document reaches only those who open it.
