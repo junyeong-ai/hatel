@@ -82,6 +82,7 @@ enum Check {
     KindActivity,
     SessionProject,
     StateDir,
+    #[cfg(unix)]
     StateDirAccess,
     InvalidVariable,
     SplitEnvironment,
