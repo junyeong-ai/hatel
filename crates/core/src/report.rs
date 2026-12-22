@@ -7,13 +7,14 @@
 //! format rendering the same computed answer rather than deriving its own.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::Serialize;
 
 use crate::cost::{self, CostRow};
 use crate::registry::Registry;
 use crate::schema::UnreadableKinds;
-use crate::{Config, ts_epoch};
+use crate::{Config, KindSpec, ts_epoch};
 
 /// How many groups a report shows per Kind.
 pub const TOP_N: usize = 5;
@@ -346,57 +347,11 @@ pub struct Report {
 
 impl Report {
     pub fn build(reg: &Registry, cfg: &Config, window: Option<&str>, q: &Query) -> Report {
-        let kinds = reg
+        let specs: Vec<&KindSpec> = reg
             .kinds()
             .filter(|s| q.kind.is_none_or(|k| s.name == k))
-            .map(|spec| {
-                let project_scope = match q.project {
-                    None => ProjectScope::Unrestricted,
-                    Some(_) => ProjectScope::Applied,
-                };
-                let group_by = q.group_by.unwrap_or(match &q.relate {
-                    Some(relation) => &relation.kind().group_key,
-                    None => &spec.group_key,
-                });
-                let sort_by = q.sort_by.or(spec.measures.first().map(String::as_str));
-                let result = crate::query::section(cfg, spec, q);
-                let (groups, retained_since, contracts, relation, error) = match result {
-                    Ok(result) => match result.groups {
-                        Ok(groups) => (
-                            Some(groups),
-                            result.retained_since,
-                            result.contracts,
-                            result.relation,
-                            None,
-                        ),
-                        Err(error) => (
-                            None,
-                            result.retained_since,
-                            result.contracts,
-                            result.relation,
-                            Some(error.to_string()),
-                        ),
-                    },
-                    Err(e) => (None, None, Vec::new(), None, Some(e.to_string())),
-                };
-                let group_count = groups.as_ref().map(|ranked| ranked.total);
-                KindSection {
-                    kind: spec.name.clone(),
-                    mode: spec.mode,
-                    group_by: group_by.to_string(),
-                    sort_by: sort_by.map(str::to_string),
-                    identity: spec.identity.clone(),
-                    project_scope,
-                    retained_since,
-                    contract: q.contract.unwrap_or(&spec.schema_id).into(),
-                    contracts,
-                    relation,
-                    groups: groups.map(|ranked| ranked.groups).unwrap_or_default(),
-                    group_count,
-                    error,
-                }
-            })
             .collect();
+        let kinds = sections(&specs, cfg, q);
         let (cost, cost_error) = match q.kind {
             Some(_) => (None, None),
             None => match cost_rows(&cfg.state_dir, q) {
@@ -444,6 +399,80 @@ impl Report {
         self.storage_error.is_some()
             || self.cost_error.is_some()
             || self.kinds.iter().any(|kind| kind.error.is_some())
+    }
+}
+
+/// Every Kind's answer, in the order given. Each is a question of its own over its own connection
+/// and snapshot, so they run at once, on as many threads as the host runs in parallel.
+fn sections(specs: &[&KindSpec], cfg: &Config, q: &Query) -> Vec<KindSection> {
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let next = AtomicUsize::new(0);
+    let answer = || {
+        std::iter::from_fn(|| {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            specs.get(i).map(|spec| (i, section(spec, cfg, q)))
+        })
+        .collect::<Vec<_>>()
+    };
+    let mut sections: Vec<_> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads.min(specs.len()))
+            .map(|_| scope.spawn(answer))
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| {
+                worker
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    });
+    sections.sort_by_key(|(i, _)| *i);
+    sections.into_iter().map(|(_, section)| section).collect()
+}
+
+fn section(spec: &KindSpec, cfg: &Config, q: &Query) -> KindSection {
+    let project_scope = match q.project {
+        None => ProjectScope::Unrestricted,
+        Some(_) => ProjectScope::Applied,
+    };
+    let group_by = q.group_by.unwrap_or(match &q.relate {
+        Some(relation) => &relation.kind().group_key,
+        None => &spec.group_key,
+    });
+    let sort_by = q.sort_by.or(spec.measures.first().map(String::as_str));
+    let (groups, retained_since, contracts, relation, error) =
+        match crate::query::section(cfg, spec, q) {
+            Ok(result) => {
+                let (groups, error) = match result.groups {
+                    Ok(groups) => (Some(groups), None),
+                    Err(error) => (None, Some(error.to_string())),
+                };
+                (
+                    groups,
+                    result.retained_since,
+                    result.contracts,
+                    result.relation,
+                    error,
+                )
+            }
+            Err(error) => (None, None, Vec::new(), None, Some(error.to_string())),
+        };
+    let group_count = groups.as_ref().map(|ranked| ranked.total);
+    KindSection {
+        kind: spec.name.clone(),
+        mode: spec.mode,
+        group_by: group_by.to_string(),
+        sort_by: sort_by.map(str::to_string),
+        identity: spec.identity.clone(),
+        project_scope,
+        retained_since,
+        contract: q.contract.unwrap_or(&spec.schema_id).into(),
+        contracts,
+        relation,
+        groups: groups.map(|ranked| ranked.groups).unwrap_or_default(),
+        group_count,
+        error,
     }
 }
 

@@ -470,101 +470,47 @@ fn grouped(
             dimension(spec, q.group_by.unwrap_or(&spec.group_key), &mut args),
         ),
     };
-    let mut conditions = scope(spec, q, &mut args);
-    let readable = readable(resolved, &mut args);
-    // A snapshot's current state is each entity's latest record under any contract, so a newer state
-    // under a contract this definition cannot read hides the entity instead of letting an older
-    // readable state stand in for it. An event is read only under a readable contract.
-    let snapshot = spec.mode == crate::registry::KindMode::Snapshot;
-    let readable_column = if snapshot {
-        format!(", {readable} AS readable")
-    } else {
-        conditions.push(readable);
-        String::new()
+    let (mut sql, from, mut conditions) = match spec.mode {
+        crate::registry::KindMode::Snapshot => {
+            let current = current_states(conn, spec, q, resolved, &mut args)?;
+            (format!("WITH {related}{current}, "), "selected", Vec::new())
+        }
+        crate::registry::KindMode::Event => {
+            let mut conditions = scope(spec, q, &mut args);
+            conditions.push(readable(resolved, &mut args));
+            (format!("WITH {related}"), "envelopes", conditions)
+        }
     };
-    let identity = spec.identity.as_ref().map(|field| {
-        let p = parameter(&mut args, path(field));
-        if spec.mode == crate::registry::KindMode::Snapshot {
-            format!("CASE WHEN json_type(payload, {p})='text' THEN json_extract(payload, {p}) END")
-        } else {
-            format!(
-                "CASE WHEN json_type(payload, {p}) IS NULL THEN NULL ELSE {} END",
-                label(&p)
-            )
-        }
-    });
-    let mut sql = format!(
-        "WITH {related}scoped AS (SELECT *, {key} AS key{}{readable_column} FROM envelopes WHERE {})",
-        identity
-            .as_ref()
-            .map(|i| format!(", {i} AS identity"))
-            .unwrap_or_default(),
-        conditions.join(" AND ")
-    );
-    let selected = if snapshot {
-        let invalid = conn.query_row(
-            &format!("{sql} SELECT EXISTS(SELECT 1 FROM scoped WHERE readable AND (identity IS NULL OR identity='' OR hatel_epoch(observed_at) IS NULL))"),
-            rusqlite::params_from_iter(args.iter()), |row| row.get::<_, bool>(0),
-        )?;
-        if invalid {
-            return Err(crate::Error::InvalidPayload(format!(
-                "snapshot Kind '{}' contains a record without a non-empty string identity or valid observation time",
-                spec.name
-            )));
-        }
-        let payload_project = if declares_project(spec) {
-            ", json_extract(payload, '$.project')"
-        } else {
-            ""
-        };
-        let entity = format!("COALESCE(project_key, project_label{payload_project}), identity");
-        sql.push_str(&format!(", versions AS (SELECT *, DENSE_RANK() OVER (PARTITION BY {entity} ORDER BY occurred_seconds DESC, occurred_nanos DESC, hatel_epoch(observed_at) DESC, hatel_nanos(observed_at) DESC) AS revision FROM scoped WHERE identity IS NOT NULL AND identity<>''), latest AS (SELECT * FROM versions WHERE revision=1)"));
-        let ambiguous = conn.query_row(
-            &format!("{sql} SELECT EXISTS(SELECT 1 FROM latest GROUP BY {entity} HAVING COUNT(DISTINCT payload)>1)"),
-            rusqlite::params_from_iter(args.iter()), |row| row.get::<_, bool>(0),
-        )?;
-        if ambiguous {
-            return Err(crate::Error::InvalidPayload(format!(
-                "snapshot Kind '{}' has conflicting states with identical occurrence and observation times",
-                spec.name
-            )));
-        }
-        sql.push_str(&format!(", representatives AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY {entity} ORDER BY id DESC) AS duplicate FROM latest), selected AS (SELECT * FROM representatives WHERE duplicate=1 AND readable)"));
-        "selected"
-    } else {
-        "scoped"
-    };
-    let filters = filter_conditions(spec, q, &mut args);
-    sql.push_str(&format!(
-        ", matching AS (SELECT * FROM {selected} WHERE {})",
-        if filters.is_empty() {
-            "1".into()
-        } else {
-            filters.join(" AND ")
-        }
-    ));
-    let from = if identity.is_some() && !snapshot {
-        sql.push_str(", ranked AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY key, identity ORDER BY occurred_seconds, occurred_nanos, id) AS ordinal FROM matching)");
-        "ranked WHERE identity IS NULL OR ordinal=1"
-    } else {
-        "matching"
-    };
+    conditions.extend(filter_conditions(spec, q, &mut args));
+    // An event with an identity counts once per group, by its earliest record.
+    let identity = spec
+        .identity
+        .as_ref()
+        .filter(|_| spec.mode == crate::registry::KindMode::Event)
+        .map(|field| Field::Payload(parameter(&mut args, path(field))).label());
+
+    let mut fields = vec![format!("{key} AS key")];
+    if let Some(identity) = &identity {
+        fields.push(format!(
+            "{identity} AS identity, occurred_seconds, occurred_nanos, id"
+        ));
+    }
     let mut columns = vec!["key".to_string(), "COUNT(*)".into()];
     let mut layouts = Vec::new();
-    for measure in &spec.measures {
+    for (i, measure) in spec.measures.iter().enumerate() {
         let p = parameter(&mut args, path(measure));
-        let value = format!("json_extract(payload, {p})");
-        let valid = format!(
-            "json_type(payload, {p}) IN ('integer','real') AND abs(CAST({value} AS REAL))<=1.7976931348623157e308"
-        );
+        let value = format!("CAST(json_extract(payload, {p}) AS REAL)");
+        fields.push(format!(
+            "CASE WHEN json_type(payload, {p}) IN ('integer','real') AND abs({value})<=1.7976931348623157e308 THEN {value} END AS value{i}, json_type(payload, {p}) IS NULL AS missing{i}"
+        ));
         let start = columns.len();
         columns.extend([
-            format!("SUM(CASE WHEN {valid} THEN CAST({value} AS REAL) END)"),
-            format!("COUNT(CASE WHEN {valid} THEN 1 END)"),
-            format!("COUNT(CASE WHEN json_type(payload, {p}) IS NULL THEN 1 END)"),
-            format!("AVG(CASE WHEN {valid} THEN CAST({value} AS REAL) END)"),
-            format!("MIN(CASE WHEN {valid} THEN CAST({value} AS REAL) END)"),
-            format!("MAX(CASE WHEN {valid} THEN CAST({value} AS REAL) END)"),
+            format!("SUM(value{i})"),
+            format!("COUNT(value{i})"),
+            format!("SUM(missing{i})"),
+            format!("AVG(value{i})"),
+            format!("MIN(value{i})"),
+            format!("MAX(value{i})"),
         ]);
         let scale = match spec.field_specs[measure].unit.as_deref() {
             Some("s") => Some(1.0),
@@ -579,14 +525,10 @@ fn grouped(
             })
             .unwrap_or_default();
         for bound in &bounds {
-            columns.push(format!(
-                "COUNT(CASE WHEN {valid} AND {value}<={bound} THEN 1 END)"
-            ));
+            columns.push(format!("COUNT(CASE WHEN value{i}<={bound} THEN 1 END)"));
         }
         let quantiles = scale.map(|_| {
-            columns.push(format!(
-                "hatel_quantiles(CASE WHEN {valid} THEN CAST({value} AS REAL) END)"
-            ));
+            columns.push(format!("hatel_quantiles(value{i})"));
             columns.len() - 1
         });
         layouts.push(MeasureColumns {
@@ -597,8 +539,25 @@ fn grouped(
     }
     let total_column = columns.len();
     columns.push("COUNT(*) OVER ()".into());
+
+    // Materialized, so each record's payload is read once, however many aggregates a measure
+    // has, and the sorts below carry these few columns instead of whole records.
     sql.push_str(&format!(
-        " SELECT {} FROM {from} GROUP BY key",
+        "measured AS MATERIALIZED (SELECT {} FROM {from}",
+        fields.join(", ")
+    ));
+    if !conditions.is_empty() {
+        sql.push_str(&format!(" WHERE {}", conditions.join(" AND ")));
+    }
+    sql.push(')');
+    let counted = if identity.is_some() {
+        sql.push_str(", ranked AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY key, identity ORDER BY occurred_seconds, occurred_nanos, id) AS ordinal FROM measured)");
+        "ranked WHERE identity IS NULL OR ordinal=1"
+    } else {
+        "measured"
+    };
+    sql.push_str(&format!(
+        " SELECT {} FROM {counted} GROUP BY key",
         columns.join(",")
     ));
     let sort = q.sort_by.or(spec.measures.first().map(String::as_str));
@@ -615,6 +574,57 @@ fn grouped(
         layouts,
         total_column,
     })
+}
+
+/// The CTEs that end in `selected`: each entity's current state in the period, where this
+/// definition reads it. A current state is the entity's latest record under any contract, so a
+/// newer state under a contract this definition cannot read hides the entity instead of letting an
+/// older readable state stand in for it.
+fn current_states(
+    conn: &Connection,
+    spec: &KindSpec,
+    q: &Query,
+    resolved: &Contracts,
+    args: &mut Vec<Value>,
+) -> crate::Result<String> {
+    let conditions = scope(spec, q, args).join(" AND ");
+    let readable = readable(resolved, args);
+    let identity = spec.identity.as_ref().expect("a snapshot declares one");
+    let p = parameter(args, path(identity));
+    let identity =
+        format!("CASE WHEN json_type(payload, {p})='text' THEN json_extract(payload, {p}) END");
+    let mut sql = format!(
+        "scoped AS (SELECT *, {identity} AS identity, {readable} AS readable FROM envelopes WHERE {conditions})"
+    );
+    let invalid = conn.query_row(
+        &format!("WITH {sql} SELECT EXISTS(SELECT 1 FROM scoped WHERE readable AND (identity IS NULL OR identity='' OR hatel_epoch(observed_at) IS NULL))"),
+        rusqlite::params_from_iter(args.iter()), |row| row.get::<_, bool>(0),
+    )?;
+    if invalid {
+        return Err(crate::Error::InvalidPayload(format!(
+            "snapshot Kind '{}' contains a record without a non-empty string identity or valid observation time",
+            spec.name
+        )));
+    }
+    let payload_project = if declares_project(spec) {
+        ", json_extract(payload, '$.project')"
+    } else {
+        ""
+    };
+    let entity = format!("COALESCE(project_key, project_label{payload_project}), identity");
+    sql.push_str(&format!(", versions AS (SELECT *, DENSE_RANK() OVER (PARTITION BY {entity} ORDER BY occurred_seconds DESC, occurred_nanos DESC, hatel_epoch(observed_at) DESC, hatel_nanos(observed_at) DESC) AS revision FROM scoped WHERE identity IS NOT NULL AND identity<>''), latest AS (SELECT * FROM versions WHERE revision=1)"));
+    let ambiguous = conn.query_row(
+        &format!("WITH {sql} SELECT EXISTS(SELECT 1 FROM latest GROUP BY {entity} HAVING COUNT(DISTINCT payload)>1)"),
+        rusqlite::params_from_iter(args.iter()), |row| row.get::<_, bool>(0),
+    )?;
+    if ambiguous {
+        return Err(crate::Error::InvalidPayload(format!(
+            "snapshot Kind '{}' has conflicting states with identical occurrence and observation times",
+            spec.name
+        )));
+    }
+    sql.push_str(&format!(", representatives AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY {entity} ORDER BY id DESC) AS duplicate FROM latest), selected AS (SELECT * FROM representatives WHERE duplicate=1 AND readable)"));
+    Ok(sql)
 }
 
 impl Grouped {
