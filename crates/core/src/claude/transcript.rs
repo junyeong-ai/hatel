@@ -376,6 +376,7 @@ mod tests {
             rotate_bytes: 10 * 1024 * 1024,
             retention_days: 90,
             kind_retention_days: Default::default(),
+            codex_home: None,
             disabled: false,
             strict: true,
             export: Ok(Default::default()),

@@ -30,6 +30,19 @@ pub fn resolve_project(cwd: &str) -> Option<ProjectRef> {
     project_of(&std::fs::canonicalize(cwd).ok()?)
 }
 
+/// The project a directory that is gone belonged to: the repository around its nearest remaining
+/// ancestor. An agent's checkout is often removed once its work lands, and one kept inside its
+/// repository still names it this way. A separate repository that stood inside another one is
+/// attributed to the outer.
+pub fn resolve_removed_project(cwd: &str) -> Option<ProjectRef> {
+    let cwd = Path::new(cwd);
+    if !cwd.is_absolute() {
+        return None;
+    }
+    let remaining = cwd.ancestors().find_map(|dir| dir.canonicalize().ok())?;
+    project_of(&remaining)
+}
+
 /// The value a project restriction matches, from what a caller named. An absolute path names the
 /// project recording attributed work there to, so a query from a linked worktree, a subdirectory
 /// or a symlinked checkout finds that work without restating these rules. A path that does not

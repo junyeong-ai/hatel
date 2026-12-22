@@ -7,7 +7,7 @@
 //! The exit code is non-zero when a hard requirement fails, so scripts and CI can gate on it;
 //! advisory notes don't fail it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
@@ -18,6 +18,7 @@ use hatel_core::{Config, ExportConfig, ExportMode, OtlpSignal, SessionIndex, Set
 use crate::receiver;
 
 use crate::claude_settings as cs;
+use crate::codex;
 
 /// A resolved entry from the merged settings `env`: `&(value, source-scope)`.
 type EnvEntry<'a> = &'a (String, &'static str);
@@ -212,6 +213,7 @@ pub(crate) fn report(local: bool) -> Report {
         sections.extend([hooks, storage]);
         sections
     };
+    sections.extend(report_codex(&cfg, local));
     if let Some(export) = report_export(&env, &settings, &resolved, local) {
         sections.push(export);
     }
@@ -703,9 +705,13 @@ const DEFAULT_CONFIG_VAR: &str = "APPDATA";
 #[cfg(windows)]
 const DEFAULT_STATE_VAR: &str = "APPDATA";
 
-/// Which store: where it lives.
+/// Which store: where it lives, and the Codex sessions recorded in it.
 fn describe(store: &receiver::Store) -> String {
-    format!("the store at {}", store.state_dir.display())
+    let mut text = format!("the store at {}", store.state_dir.display());
+    if let Some(home) = &store.codex_home {
+        text.push_str(&format!(" (Codex sessions of {})", home.display()));
+    }
+    text
 }
 
 fn retention(store: &receiver::Store) -> String {
@@ -723,6 +729,48 @@ fn retention(store: &receiver::Store) -> String {
             kinds.join(", ")
         )
     }
+}
+
+/// Whether the configured Codex sessions are being recorded, or how to record the ones found here
+/// when none are configured.
+fn report_codex(cfg: &Config, local: bool) -> Option<Section> {
+    let mut sec = Section::new("codex", "Codex sessions:");
+    let Some(home) = &cfg.codex_home else {
+        let home = std::env::var_os("CODEX_HOME")
+            .map(PathBuf::from)
+            .or_else(|| Some(cs::home_dir()?.join(".codex")))
+            .filter(|home| !local && home.join("sessions").is_dir())?;
+        sec.note(format!(
+            "sessions in {} are not recorded; to record their tokens and tool calls, add this to \
+             {} and run `hatel service --restart`:\n    [codex]\n    home = {:?}",
+            home.display(),
+            Settings::path()?.display(),
+            home.display().to_string()
+        ));
+        return Some(sec);
+    };
+    match codex::Coverage::of(cfg, home) {
+        Err(e) => sec.fail(format!(
+            "[codex] home {} holds no readable sessions: {e}",
+            home.display()
+        )),
+        Ok(coverage) if coverage.overdue() => {
+            let changed = coverage
+                .through
+                .and_then(|through| jiff::Timestamp::try_from(through).ok())
+                .map_or(String::new(), |t| format!(" changed since {t:.0} and"));
+            sec.warn(format!(
+                "{} session file(s) in {}{changed} may be missing from the ledger — a receiver \
+                 records them: `hatel serve --all` now, or `hatel service`. A first reading takes \
+                 minutes; past that, the log of a running receiver names the file or record it \
+                 cannot read, and a newer build may read it",
+                coverage.unread,
+                home.display()
+            ));
+        }
+        Ok(_) => sec.ok(format!("sessions in {} are recorded", home.display())),
+    }
+    Some(sec)
 }
 
 /// How many Kinds the ledger usage note names; it states how many more there are.

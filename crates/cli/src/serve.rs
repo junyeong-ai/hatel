@@ -27,6 +27,7 @@ use hatel_core::{
 };
 
 use crate::claude::{Accumulator, SessionTotals, UNATTRIBUTED, parse_logs, parse_metrics};
+use crate::codex;
 use crate::export::Exporter;
 use crate::receiver;
 use crate::throttle::{Tally, Throttle};
@@ -324,12 +325,28 @@ async fn serve(port: u16, project: Option<String>, show_all: bool, wait: bool) -
         }
     });
 
+    let (stop_codex, codex_stop) = std::sync::mpsc::channel::<()>();
+    let codex_task = cfg
+        .codex_home
+        .clone()
+        .filter(|_| !cfg.disabled)
+        .map(|home| {
+            let sessions = codex::Sessions::new(cfg.clone(), registry.clone(), home);
+            tokio::task::spawn_blocking(move || sessions.run(&codex_stop))
+        });
+
     let server = axum::serve(listener, app).with_graceful_shutdown(async move {
         stop.await;
         eprintln!("\nshutting down; persisting cost snapshot…");
     });
     if let Err(e) = server.await {
         eprintln!("serve: {e}");
+    }
+    drop(stop_codex);
+    if let Some(task) = codex_task
+        && let Err(e) = task.await
+    {
+        eprintln!("hatel: Codex session reader failed: {e}");
     }
     if let Some((stop, task)) = durable {
         let _ = stop.send(());
@@ -1126,6 +1143,7 @@ mod tests {
             rotate_bytes: 10 * 1024 * 1024,
             retention_days: 90,
             kind_retention_days: Default::default(),
+            codex_home: None,
             disabled: false,
             strict: false,
             export: Ok(Default::default()),

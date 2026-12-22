@@ -28,6 +28,8 @@ pub struct Config {
     pub retention_days: i64,
     /// Kinds kept for their own number of days instead of `retention_days`.
     pub kind_retention_days: BTreeMap<String, i64>,
+    /// The Codex home whose sessions the receiver records, when one is configured.
+    pub codex_home: Option<PathBuf>,
     pub disabled: bool,
     pub strict: bool,
     pub export: std::result::Result<crate::ExportConfig, String>,
@@ -196,6 +198,7 @@ impl Config {
             rotate_bytes,
             retention_days,
             kind_retention_days,
+            codex_home: settings.codex_home(),
             disabled,
             strict,
             export: crate::ExportConfig::from_settings(settings).map_err(|e| e.to_string()),

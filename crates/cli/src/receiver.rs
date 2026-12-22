@@ -79,10 +79,12 @@ pub struct Capabilities {
     pub durable_local_records: bool,
 }
 
-/// The settings that decide which records a store holds: where it is and how long it keeps them.
-/// Two processes that differ in either read and write different data.
+/// The settings that decide which records a store holds: where it is, how long it keeps them and
+/// whose Codex sessions it takes. Two processes that differ in any read and write different data.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Store {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_home: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub kind_retention_days: BTreeMap<String, i64>,
     pub retention_days: i64,
@@ -92,6 +94,7 @@ pub struct Store {
 impl Store {
     pub fn of(cfg: &Config) -> Self {
         Self {
+            codex_home: cfg.codex_home.clone(),
             kind_retention_days: cfg.kind_retention_days.clone(),
             retention_days: cfg.retention_days,
             state_dir: cfg.state_dir.clone(),

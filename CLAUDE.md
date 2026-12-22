@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-hatel is a local telemetry ledger with a Claude Code adapter; `README.en.md` (en) and `README.md`
+hatel is a local telemetry ledger with Claude Code and Codex adapters; `README.en.md` (en) and `README.md`
 (ko) describe the product. An invariant is documented beside the code that holds it: module docs,
 item comments and `crates/core/core.toml`. This file holds what is decided before that code is open.
 
@@ -38,7 +38,8 @@ Installed ledgers belong to users, and no test catches the first two.
 
 - `crates/hook` and `crates/core` take no async runtime or HTTP stack: the hook is spawned on every
   lifecycle event. The receiver, CLI and MCP server live in `crates/cli`.
-- Claude Code specifics stay in `crates/core/src/claude` and `crates/cli/src/claude`.
+- Claude Code specifics stay in `crates/core/src/claude` and `crates/cli/src/claude`, and Codex
+  specifics in `crates/cli/src/codex`.
 - Never fabricate a missing signal. Absent, zero, invalid and unreadable stay distinct from storage
   to output, and a gap is reported rather than filled.
 - A new question is a query option, not a schema edit: every schema change leaves another contract

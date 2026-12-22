@@ -4,13 +4,14 @@
 
 > **한국어** | **[English](README.en.md)**
 
-**로컬 텔레메트리 원장입니다.** 검사 결과, 도메인 이벤트, Claude Code 사용량을 SQLite 파일 하나에 기록하고 CLI와 MCP로 조회합니다. 기본 설정에서는 아무것도 외부로 보내지 않습니다.
+**로컬 텔레메트리 원장입니다.** 검사 결과, 도메인 이벤트, Claude Code와 Codex 사용량을 SQLite 파일 하나에 기록하고 CLI와 MCP로 조회합니다. 기본 설정에서는 아무것도 외부로 보내지 않습니다.
 
 ```mermaid
 flowchart LR
   A["검사·배포 도구"] -->|"hatel emit · MCP"| L[("원장<br/>telemetry.db")]
   B["Claude Code 훅"] -->|"hatel-hook"| L
   C["Claude Code OTLP"] --> R["수신기<br/>hatel serve"]
+  D["Codex 세션 파일"] --> R
   R --> L
   L --> Q["조회<br/>report · records · MCP"]
   R -.->|"고른 것만"| T["팀 수집기 (선택)"]
@@ -49,6 +50,17 @@ hatel doctor                        # 연결 확인
 - `init`은 기존 훅과 조직 목적지를 바꾸지 않습니다.
 - 설치 스크립트와 `hatel service`는 macOS와 Linux용입니다. Windows에서는 [릴리스](https://github.com/junyeong-ai/hatel/releases)의 zip 파일을 받고, 수신기는 `hatel serve --all`로 직접 실행합니다.
 
+### Codex 연결
+
+`~/.config/hatel/config.toml`에 Codex 홈을 적고 `hatel service --restart`를 실행합니다. Codex 설정은 바꾸지 않습니다.
+
+```toml
+[codex]
+home = "/Users/me/.codex"
+```
+
+수신기는 Codex가 이미 쓰고 있는 세션 파일을 읽으며, 보존 기간 안의 지난 세션부터 기록합니다. 수신기가 멈춰 있던 동안의 작업은 다시 시작할 때 기록합니다.
+
 ## 자주 쓰는 조회
 
 | 알고 싶은 것 | 명령 |
@@ -60,6 +72,8 @@ hatel doctor                        # 연결 확인
 | 모델별 요청 비용 | `hatel report --kind claude.api_request --group-by model` |
 | 브랜치별 요청 비용 | `hatel report --kind claude.api_request --relate claude.response --group-by branch --project "$PWD"` |
 | 모델별 대화 토큰 | `hatel report --kind claude.response --group-by model` |
+| 저장소별 Codex 토큰 | `hatel report --kind codex.response --group-by project` |
+| 실패한 Codex 도구 호출 | `hatel report --kind codex.tool --filter ok=0` |
 | 성공한 스킬 호출 | `hatel report --kind tool --filter tool_name=Skill --filter ok=1 --group-by skill` |
 | 컨텍스트에 로드된 지침 파일 | `hatel report --kind memory --group-by file_path` |
 | 조회할 수 있는 Kind와 필드 | `hatel kinds` |
@@ -149,6 +163,15 @@ flowchart LR
 - 프로젝트는 훅이 관찰한 저장소로 정합니다. 시작을 보지 못한 세션은 `vcs.repository.url.full`의 브라우저 URL로 식별합니다.
 
 </details>
+
+## Codex 사용량
+
+| 이름 | 주의할 점 |
+|---|---|
+| `codex.response` | 서브에이전트, 리뷰, 자동 승인 심사를 포함한 모든 응답의 토큰입니다. `claude.response`와 달리 `input_tokens`에 캐시된 부분이 들어 있습니다. Codex가 비용을 적지 않으므로 비용은 없습니다 |
+| `codex.tool` | 실행된 호출마다 소요 시간과 결과를 담습니다. 0이 아닌 코드로 끝난 명령은 실패이고, Codex가 결과를 적지 않는 도구는 `—`로 표시합니다 |
+
+Git 저장소 밖에서 실행한 세션은 프로젝트가 비어 있습니다. 지금은 지워진 worktree에서 실행한 세션은 그 worktree가 들어 있던 저장소로 기록합니다.
 
 ## 내 데이터 기록하기
 
@@ -293,12 +316,16 @@ retention_days = 90
 
 [storage.kinds."claude.hook"]
 retention_days = 14
+
+[codex]
+home = "/Users/me/.codex"
 ```
 
 | 키 | 동작 |
 |---|---|
 | `state_dir` | 원장 `telemetry.db`를 두는 디렉터리입니다. 기본은 `~/.local/state/hatel`(Windows는 `%APPDATA%\hatel`)입니다. 값은 `~`로 시작할 수 없습니다 |
 | `retention_days` | 기록을 보존하는 일수입니다. 기본은 90일이고 Kind마다 따로 정할 수 있습니다 |
+| `home` | 세션을 기록할 Codex 홈입니다. 적지 않으면 기록하지 않습니다. 값은 `~`로 시작할 수 없습니다 |
 
 > [!WARNING]
 > 수신기는 보존 기간이 지난 기록을 지웁니다. 줄인 `retention_days`는 수신기를 재시작할 때 적용되며, 지운 기록은 되돌릴 수 없습니다.

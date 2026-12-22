@@ -40,6 +40,9 @@ bytes = "1"
 httpdate = "1"
 http = "1"
 url = "2"
+# Codex compresses a session file left idle for a week. Pure Rust, so no second C toolchain
+# dependency beside SQLite's.
+ruzstd = "0.9.1"
 # `flock` for the receiver's single-writer lock on the state dir — the OS releases it on exit
 # (even a crash), so a second receiver over the same state dir is refused, not silently racing.
 libc = "0.2.192"

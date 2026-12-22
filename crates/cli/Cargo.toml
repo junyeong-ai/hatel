@@ -24,6 +24,7 @@ bytes.workspace = true
 httpdate.workspace = true
 rusqlite.workspace = true
 rmcp.workspace = true
+ruzstd.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

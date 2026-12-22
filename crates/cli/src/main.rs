@@ -3,6 +3,7 @@
 
 mod claude;
 mod claude_settings;
+mod codex;
 mod doctor;
 mod export;
 mod init;
@@ -21,7 +22,7 @@ use hatel_core::{Config, Payload, Registry, project_selector, render, report};
 #[command(
     name = "hatel",
     version,
-    about = "Local telemetry records, reports and Claude Code observability"
+    about = "Local telemetry records and reports, with Claude Code and Codex usage"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -1098,6 +1099,7 @@ mod tests {
                 rotate_bytes: 10 * 1024 * 1024,
                 retention_days: 90,
                 kind_retention_days: Default::default(),
+                codex_home: None,
                 disabled: false,
                 strict: false,
                 export: Ok(Default::default()),

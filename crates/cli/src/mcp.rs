@@ -446,8 +446,8 @@ impl ServerHandler for HatelMcp {
         let mut info = ServerConfig::default()
             .with_server_info(Implementation::new("hatel", env!("CARGO_PKG_VERSION")))
             .with_instructions(
-                "Local telemetry records and Claude Code usage. Ask `doctor` first when data \
-                 looks missing (`ok: false` means the wiring is incomplete; `local: true` checks \
+                "Local telemetry records and Claude Code and Codex usage. Ask `doctor` first when \
+                 data looks missing (`ok: false` means the wiring is incomplete; `local: true` checks \
                  recording and storage only). `kinds` lists the queryable record Kinds, their \
                  fields and stored contracts; `report` aggregates them, cuts each list at `top` \
                  while stating its total, and adds the Claude Code cost snapshot unless a Kind is \

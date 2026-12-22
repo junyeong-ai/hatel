@@ -126,6 +126,32 @@ group_key = "model"
 identity = "request_id"
 measures = ["output_tokens", "input_tokens", "cache_read_tokens", "cache_creation_tokens"]
 
+# One record per model response Codex wrote to its session files. `input_tokens` is the whole prompt,
+# with `cached_input_tokens` and `cache_write_input_tokens` parts of it, and `output_tokens` includes
+# `reasoning_output_tokens`; `input_tokens` in `claude.response` excludes the cached parts, so the two
+# are compared only after adding those. Codex records no cost there, and before 0.174 no model.
+# `session_id` is the conversation the operator started. `agent_id` names the subagent or review
+# thread a response belongs to and `agent` its role; both are absent for the main agent. An automatic
+# approval review is recorded under the thread it reviewed, with `guardian` as its `agent`. `branch`
+# is the one checked out when the thread started.
+[[kind]]
+name = "codex.response"
+fields = { session_id = { type = "string", required = true }, response_id = { type = "string", required = true }, project = { type = "string" }, model = { type = "string" }, agent_id = { type = "string" }, agent = { type = "string" }, branch = { type = "string" }, input_tokens = { type = "integer", unit = "tokens" }, cached_input_tokens = { type = "integer", unit = "tokens" }, cache_write_input_tokens = { type = "integer", unit = "tokens" }, output_tokens = { type = "integer", unit = "tokens" }, reasoning_output_tokens = { type = "integer", unit = "tokens" } }
+group_key = "model"
+identity = "response_id"
+measures = ["output_tokens", "input_tokens", "cached_input_tokens", "cache_write_input_tokens", "reasoning_output_tokens"]
+
+# One record per Codex tool call that ran. `tool_name` is Codex's own name for the call: the item
+# type for a built-in tool (`CommandExecution`, `FileChange`), `mcp__<server>__<tool>` for an MCP
+# tool. `ok` is 0 for a call Codex marked failed, which a command is when it exits nonzero, and
+# absent for a tool Codex gives no status. A call declined before it ran is not recorded.
+[[kind]]
+name = "codex.tool"
+fields = { session_id = { type = "string", required = true }, tool_use_id = { type = "string", required = true }, project = { type = "string" }, agent_id = { type = "string" }, tool_name = { type = "string" }, duration_ms = { type = "number", unit = "ms" }, ok = { type = "integer" } }
+group_key = "tool_name"
+identity = "tool_use_id"
+measures = ["duration_ms", "ok"]
+
 # Native-OTel cost/tokens are a snapshot, not a hook event — they live in a
 # rewritten snapshot file (see cost.rs), not as a Kind in the ledger.
 

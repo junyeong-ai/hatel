@@ -4,13 +4,14 @@
 
 > **[한국어](README.md)** | **English**
 
-**A local telemetry ledger.** It records check results, domain events and Claude Code usage in one SQLite file and answers queries through a CLI and MCP. By default nothing leaves the machine.
+**A local telemetry ledger.** It records check results, domain events and Claude Code and Codex usage in one SQLite file and answers queries through a CLI and MCP. By default nothing leaves the machine.
 
 ```mermaid
 flowchart LR
   A["check and deploy tools"] -->|"hatel emit · MCP"| L[("ledger<br/>telemetry.db")]
   B["Claude Code hooks"] -->|"hatel-hook"| L
   C["Claude Code OTLP"] --> R["receiver<br/>hatel serve"]
+  D["Codex session files"] --> R
   R --> L
   L --> Q["queries<br/>report · records · MCP"]
   R -.->|"only what you pick"| T["team collector (optional)"]
@@ -49,6 +50,17 @@ hatel doctor                        # check the wiring
 - `init` keeps existing hooks and organization destinations.
 - The install script and `hatel service` are for macOS and Linux. On Windows, take the zip from [Releases](https://github.com/junyeong-ai/hatel/releases) and run the receiver yourself with `hatel serve --all`.
 
+### Connect Codex
+
+Add the Codex home to `~/.config/hatel/config.toml` and run `hatel service --restart`. Nothing changes in Codex.
+
+```toml
+[codex]
+home = "/Users/me/.codex"
+```
+
+The receiver reads the session files Codex already writes, starting with the past ones inside the retention period. Work done while it was stopped is recorded when it starts again.
+
 ## Common queries
 
 | What you want to know | Command |
@@ -60,6 +72,8 @@ hatel doctor                        # check the wiring
 | Request cost by model | `hatel report --kind claude.api_request --group-by model` |
 | Request cost by branch | `hatel report --kind claude.api_request --relate claude.response --group-by branch --project "$PWD"` |
 | Conversation tokens by model | `hatel report --kind claude.response --group-by model` |
+| Codex tokens by repository | `hatel report --kind codex.response --group-by project` |
+| Failed Codex tool calls | `hatel report --kind codex.tool --filter ok=0` |
 | Successful skill calls | `hatel report --kind tool --filter tool_name=Skill --filter ok=1 --group-by skill` |
 | Instruction files loaded into context | `hatel report --kind memory --group-by file_path` |
 | Kinds and fields you can query | `hatel kinds` |
@@ -149,6 +163,15 @@ flowchart LR
 - The project is the repository the hooks observed. A session whose start was not seen is identified by the browser URL in `vcs.repository.url.full`.
 
 </details>
+
+## Codex usage
+
+| Name | Read with care |
+|---|---|
+| `codex.response` | Tokens of every response, subagents, reviews and automatic approval reviews included. `input_tokens` includes the cached part, unlike in `claude.response`. Codex writes no cost, so there is none |
+| `codex.tool` | Duration and outcome of each call that ran. A command that exits nonzero is a failure, and a tool Codex gives no outcome shows `—` |
+
+A session run outside a Git repository has an empty project. One run in a worktree since removed goes to the repository that contained it.
 
 ## Recording your own data
 
@@ -293,12 +316,16 @@ retention_days = 90
 
 [storage.kinds."claude.hook"]
 retention_days = 14
+
+[codex]
+home = "/Users/me/.codex"
 ```
 
 | Key | What it does |
 |---|---|
 | `state_dir` | The directory of the ledger, `telemetry.db`. The default is `~/.local/state/hatel` (`%APPDATA%\hatel` on Windows). The value cannot start with `~` |
 | `retention_days` | How many days records are kept. The default is 90, and each Kind can have its own |
+| `home` | The Codex home whose sessions are recorded. None are without it. The value cannot start with `~` |
 
 > [!WARNING]
 > The receiver deletes records past their retention. A shortened `retention_days` applies when the receiver restarts, and deleted records cannot be recovered.

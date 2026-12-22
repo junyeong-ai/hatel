@@ -33,6 +33,9 @@ pub struct Settings {
     /// Where and how records are stored.
     #[serde(default, skip_serializing_if = "Storage::is_default")]
     pub storage: Storage,
+    /// The Codex installation whose sessions the receiver records. Absent, it records none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex: Option<Codex>,
     /// Downstream OTLP destinations the receiver tees to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub export: Vec<ExportTargetRaw>,
@@ -52,7 +55,7 @@ pub struct Storage {
     /// As the file spells it; [`Settings::state_dir`] anchors it.
     #[serde(
         default,
-        deserialize_with = "literal_path",
+        deserialize_with = "state_dir",
         skip_serializing_if = "Option::is_none"
     )]
     pub state_dir: Option<PathBuf>,
@@ -77,6 +80,17 @@ pub struct KindStorage {
     pub retention_days: i64,
 }
 
+/// The `[codex]` section. The home is named rather than looked up, so that recording another
+/// agent's sessions is the operator's choice, and so that a receiver a service manager starts,
+/// which sees no `CODEX_HOME`, reads the one they use.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Codex {
+    /// As the file spells it; [`Settings::codex_home`] anchors it.
+    #[serde(deserialize_with = "literal_path")]
+    pub home: PathBuf,
+}
+
 impl Storage {
     fn is_default(&self) -> bool {
         *self == Storage::default()
@@ -86,15 +100,19 @@ impl Storage {
 /// A path the file spells literally. A leading `~` is refused rather than taken as a relative
 /// name: nothing here expands it the way a shell would, so `~/data` would silently become a
 /// directory called `~` under the configuration directory.
-fn literal_path<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<PathBuf>, D::Error> {
+fn literal_path<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<PathBuf, D::Error> {
     let path = PathBuf::deserialize(d)?;
     if path.as_os_str().is_empty() {
         return Err(serde::de::Error::custom(
-            "an empty path names no directory; leave the key out for the default",
+            "an empty path names no directory; leave the key out instead",
         ));
     }
     refuse_tilde(&path).map_err(serde::de::Error::custom)?;
-    Ok(Some(path))
+    Ok(path)
+}
+
+fn state_dir<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<PathBuf>, D::Error> {
+    literal_path(d).map(Some)
 }
 
 pub(crate) fn refuse_tilde(path: &Path) -> std::result::Result<(), String> {
@@ -206,6 +224,11 @@ impl Settings {
     /// The configured state directory, anchored by [`Settings::anchor`].
     pub fn state_dir(&self) -> Option<PathBuf> {
         self.storage.state_dir.as_deref().map(|d| self.anchor(d))
+    }
+
+    /// The configured Codex home, anchored by [`Settings::anchor`].
+    pub fn codex_home(&self) -> Option<PathBuf> {
+        self.codex.as_ref().map(|codex| self.anchor(&codex.home))
     }
 
     /// A path from the file, anchored to the file's own directory when it is spelled relatively.
@@ -363,6 +386,7 @@ mod tests {
             "plugins = [\"/p/a.toml\"]\n\
              [storage]\nstate_dir = \"/s\"\nretention_days = 30\nrotate_bytes = 1024\n\
              [storage.kinds.\"claude.hook\"]\nretention_days = 7\n\
+             [codex]\nhome = \"/u/.codex\"\n\
              [[export]]\nendpoint = \"http://h:4318\"\nmode = \"enriched\"\ntimeout_ms = 900\n\
              [export.headers]\nauthorization = \"t\"\n",
             Path::new("/c/config.toml"),
@@ -373,6 +397,7 @@ mod tests {
         assert_eq!(again.plugins, vec![PathBuf::from("/p/a.toml")]);
         assert_eq!(again.storage, original.storage);
         assert_eq!(again.storage.retention_days, Some(30));
+        assert_eq!(again.codex_home(), Some(PathBuf::from("/u/.codex")));
         assert_eq!(again.export.len(), 1);
         assert_eq!(again.export[0].mode, "enriched");
         assert_eq!(again.export[0].timeout_ms, Some(900));

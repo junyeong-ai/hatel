@@ -1,7 +1,7 @@
 ---
 name: hatel
 version: 0.31.2
-description: Records and queries local telemetry with hatel, including custom domain Kinds, check executions, state snapshots, Claude Code cost and token usage, instruction loads, duration percentiles, individual records over fixed before/after periods, storage diagnosis, disk usage and retention, and selective downstream delivery including Claude Code traces. Use when configuring hatel, investigating missing measurements, or reporting recorded usage and outcomes.
+description: Records and queries local telemetry with hatel, including custom domain Kinds, check executions, state snapshots, Claude Code cost and token usage, Codex token usage and tool calls, instruction loads, duration percentiles, individual records over fixed before/after periods, storage diagnosis, disk usage and retention, and selective downstream delivery including Claude Code traces. Use when configuring hatel, investigating missing measurements, or reporting recorded usage and outcomes.
 allowed-tools: Bash(hatel report *) Bash(hatel records *) Bash(hatel kinds *) Bash(hatel doctor *) Bash(hatel deliveries *)
 ---
 
@@ -48,6 +48,9 @@ hatel records --kind check --filter outcome=failed --limit 0
   `session` cache-write estimate is a forecast: never add it to either.
 - `claude.response` counts the tokens of conversation responses. It lacks side requests (compaction,
   summaries, titles) and describes the same requests as `claude.api_request`, so never add the two.
+- `codex.response` counts the tokens of every Codex response and has no cost: never derive one. Its
+  `input_tokens` includes the cached part, which `claude.response` keeps apart, so compare the two
+  only after adding `cache_read_tokens` and `cache_creation_tokens` there.
 - `branch` on `claude.response` follows the agent's working directory, not the files a request
   changed: an approximate split. Under `--relate`, the `null` group is cost attributed to no branch.
   Report it beside the branches, never spread over them. Scope branch questions with `--project`,
@@ -104,6 +107,14 @@ counted but unread. When meaning changes, raise `version`.
   or an upgrade, run `hatel service --restart`. A running MCP server keeps its build: after an
   upgrade, reconnect through `/mcp` → `hatel` → `Reconnect`; the conversation stays open. Do not
   restart a live service only to test.
+- Codex sessions are recorded once `config.toml` names the Codex home, and nothing is set in Codex.
+  Ask before adding it: the receiver then records past sessions inside the retention period too.
+
+  ```toml
+  [codex]
+  home = "/absolute/path/.codex"
+  ```
+
 - A destination takes local records only for the `kinds` it lists:
 
   ```toml
