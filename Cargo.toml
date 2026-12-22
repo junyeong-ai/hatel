@@ -24,7 +24,7 @@ rusqlite = { version = "0.44", features = ["bundled", "functions"] }
 thiserror = "2.0"
 uuid = { version = "1.29", features = ["v4"] }
 clap = { version = "4.6", features = ["derive"] }
-tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "signal", "time", "sync"] }
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "signal", "time", "sync"] }
 axum = "0.8"
 # The MCP stdio server (`hatel mcp`): the official protocol SDK, so the wire format
 # tracks the evolving spec rather than a hand-rolled JSON-RPC subset. `transport-io`
