@@ -213,6 +213,7 @@ printf '%s\n' '[{"kind":"check","payload":{"name":"lint","outcome":"passed"}}]' 
 | `fields` | 저장할 필드입니다. 타입은 `string`, `number`, `integer`, `boolean`, `array`, `object`, `any`입니다. 선언하지 않은 필드는 경고하고 버립니다 |
 | `group_key`, `measures` | 보고서가 기본으로 묶는 필드와 합산하는 숫자 필드입니다 |
 | `redact` | 저장하기 전에 해시로 바꾸는 필드입니다 |
+| `description` | 기록이 무엇이고 그 수치가 무엇을 말하지 않는지 적습니다. JSON 응답과 `hatel kinds`에 함께 나옵니다 |
 | `mode`, `identity` | 이벤트인지 스냅샷인지와, 기록이 가리키는 대상의 ID 필드입니다 |
 
 - `key=value`는 문자열이고 `key:=value`는 JSON 값입니다.
@@ -262,7 +263,7 @@ unresolved = { type = "integer" }
 | 변경 | 이전 기록 |
 |---|---|
 | 선택 필드 추가, 필드 제거, 필수 필드를 선택으로 변경 | 계속 읽습니다 |
-| `group_key`, `measures` 변경 | 계속 읽습니다 |
+| `group_key`, `measures`, `description` 변경 | 계속 읽습니다 |
 | 타입·단위·`redact` 변경, 필수 필드 추가, 스냅샷의 `identity` 변경 | 읽지 않고 건수만 셉니다 |
 
 필드의 의미가 바뀌면 `version`을 올립니다. 읽을 수 없게 됐거나 제거한 필드를 담은 전달 대기 기록은 취소됩니다.

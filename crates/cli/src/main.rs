@@ -893,6 +893,7 @@ pub(crate) fn kinds_value(reg: &Registry, inspection: &Inventory) -> serde_json:
         .map(|s| {
             serde_json::json!({
                 "name": s.name,
+                "description": s.description,
                 "mode": s.mode,
                 "fields": s.fields,
                 "field_specs": s.field_specs,
@@ -948,6 +949,9 @@ fn kinds_cmd(json: bool) -> i32 {
                     ""
                 }
             );
+            if let Some(description) = &s.description {
+                println!("    {description}");
+            }
         }
         for contract in &inspection.stored_contracts {
             println!(

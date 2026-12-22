@@ -281,6 +281,7 @@ pub enum ProjectScope {
 #[derive(Debug, Clone, Serialize)]
 pub struct KindSection {
     pub kind: String,
+    pub description: Option<String>,
     pub mode: crate::registry::KindMode,
     pub group_by: String,
     pub sort_by: Option<String>,
@@ -307,6 +308,7 @@ pub struct KindSection {
 #[derive(Debug, Clone, Serialize)]
 pub struct RelationSection {
     pub kind: String,
+    pub description: Option<String>,
     pub identity: String,
     pub retained_since: Option<String>,
     pub contracts: Vec<crate::query::ContractCount>,
@@ -461,6 +463,7 @@ fn section(spec: &KindSpec, cfg: &Config, q: &Query) -> KindSection {
     let group_count = groups.as_ref().map(|ranked| ranked.total);
     KindSection {
         kind: spec.name.clone(),
+        description: spec.description.clone(),
         mode: spec.mode,
         group_by: group_by.to_string(),
         sort_by: sort_by.map(str::to_string),
@@ -512,6 +515,7 @@ pub const RECORD_LIMIT: usize = 20;
 #[derive(Debug, Clone, Serialize)]
 pub struct RecordList {
     pub kind: String,
+    pub description: Option<String>,
     /// The stored contract the records are read under.
     pub contract: String,
     pub window: Option<String>,
@@ -543,6 +547,7 @@ impl RecordList {
         };
         RecordList {
             kind: spec.name.clone(),
+            description: spec.description.clone(),
             contract: q.contract.unwrap_or(&spec.schema_id).into(),
             window: window.map(str::to_string),
             since: since_text(q),

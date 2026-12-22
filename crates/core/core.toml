@@ -21,15 +21,18 @@ counted_events = [
 
 # ── Kinds ──
 
-# One record per tool call that returned, keyed on the call's own `tool_use_id`. `agent_id` is
-# present only when a subagent made the call, so its absence names the main agent — the dimension
-# a session-level tool count flattens away. `duration_ms` is time until the call returned: a
-# backgrounded command returns as soon as it is accepted, so its figure is acceptance, not work.
-# `skill` names the skill a `Skill` call asked for, a failed call included: a skill the model
-# invokes on its own expands no command, so this is the only record of which one it was. Every
-# other tool's input is content and stays out.
+# `description` tells whoever queries a Kind what a record is and what its figures do not say, and
+# travels with every answer. The comments are for whoever changes the schema.
+
+# Keyed on the call's own `tool_use_id`. A skill the model invokes on its own expands no command, so
+# `skill` is the only record of which one it was, a failed call included. Every other tool's input is
+# content and stays out.
 [[kind]]
 name = "tool"
+description = """\
+  One record per tool call that returned. `duration_ms` ends when the call returned, which for a \
+  background command is its acceptance, not its work. `ok` is 1 for success and 0 for failure. \
+  `agent_id` is present only on a subagent's call and `skill` only on a `Skill` call."""
 fields = { session_id = { type = "string" }, project = { type = "string" }, prompt_id = { type = "string" }, agent_id = { type = "string" }, tool_name = { type = "string" }, tool_use_id = { type = "string" }, duration_ms = { type = "number", unit = "ms" }, ok = { type = "integer" }, skill = { type = "string" } }
 group_key = "tool_name"
 identity = "tool_use_id"
@@ -37,61 +40,80 @@ measures = ["duration_ms", "ok"]
 
 [[kind]]
 name = "prompt"
+description = """\
+  One record per submitted prompt, with its length in characters and none of its text."""
 fields = { session_id = { type = "string" }, project = { type = "string" }, prompt_id = { type = "string" }, prompt_len = { type = "integer" } }
 group_key = "session_id"
 
-# One record per instruction file entering context. `file_path` is the file as its repository names
-# it, so a nested `CLAUDE.md` and the root one stay apart, and `project` separates the same path in
-# two repositories. Rebuilding context (`session_start`, `compact`) announces every file again, an
-# @-imported one as `include` with `parent_file_path`. A load a file access set off carries
-# `trigger_file_path` and skips a file the context already holds — read directly, or loaded since
-# the last compaction — so an absent load does not mean an absent file. `prompt_id` is the latest
-# prompt submitted when the load happened.
+# `file_path` is the file as its repository names it, so a nested `CLAUDE.md` and the root one stay
+# apart, and `project` separates the same path in two repositories. An @-imported file loads as
+# `include` with `parent_file_path`; a load a file access set off carries `trigger_file_path`.
+# `prompt_id` is the latest prompt submitted when the load happened.
 [[kind]]
 name = "memory"
+description = """\
+  One record per instruction file loaded into context. Every file loads again when a session \
+  starts or compacts, so the count is of loads, not files. A file the context already holds is not \
+  announced again, so a missing record does not mean the file was absent from context."""
 fields = { session_id = { type = "string" }, project = { type = "string" }, prompt_id = { type = "string" }, file_path = { type = "string" }, memory_type = { type = "string" }, load_reason = { type = "string" }, trigger_file_path = { type = "string" }, parent_file_path = { type = "string" } }
 group_key = "file_path"
 
 [[kind]]
 name = "subagent"
+description = """\
+  One record per subagent, counted once however often it was resumed. `agent` is the label Claude \
+  Code gave it, a declared type or a teammate's name; Claude Code's own internal agents are \
+  included."""
 fields = { session_id = { type = "string" }, project = { type = "string" }, prompt_id = { type = "string" }, agent_id = { type = "string" }, agent = { type = "string" } }
 group_key = "agent"
 identity = "agent_id"
 
-# One record per session start. A session starts more than once: `resume`, `fork`, `clear` and
-# `compact` each fire `SessionStart` again on an existing conversation, so the record counts starts
-# rather than sessions and carries no identity — a start has no identifier of its own. `source`
-# names what began it, and `branch` the branch its working tree had checked out, absent on a
-# detached HEAD. A session's native cost rows give a branch's spend only as whole-session totals,
-# and a switch inside a session shows only at its next start. Resume/fork can carry the estimated cost of writing the next
-# request's context to the cache; this is a forecast, not an amount to add to native-OTel spend.
+# A start has no identifier of its own, so the Kind declares no identity. `branch` is absent on a
+# detached HEAD. The cost forecast accompanies a resume or a fork.
 [[kind]]
 name = "session"
+description = """\
+  One record per session start. Resuming, forking, clearing or compacting a session starts it \
+  again, so this counts starts, not sessions. `branch` is the one checked out at that start and \
+  does not split the session's cost. `estimated_cache_write_usd` is a forecast: never add it to \
+  another cost."""
 fields = { session_id = { type = "string" }, project = { type = "string" }, source = { type = "string" }, branch = { type = "string" }, context_tokens = { type = "integer" }, since_last_response_s = { type = "number", unit = "s" }, estimated_cache_write_usd = { type = "number", unit = "USD" }, cache_likely_expired = { type = "boolean" } }
 group_key = "source"
 measures = ["estimated_cache_write_usd", "context_tokens"]
 
-# Explicit slash-command and skill invocations, one record per expansion. The name is the whole
-# signal: the arguments and the expanded prompt are the operator's own text and stay out of the
-# ledger. A skill the model loads on its own expands nothing and is not counted here.
+# The name is the whole signal: the arguments and the expanded prompt are the operator's own text and
+# stay out of the ledger.
 [[kind]]
 name = "command"
+description = """\
+  One record per slash command or skill the operator invoked. A skill the model loaded on its own \
+  is a `tool` record with `tool_name=Skill` instead."""
 fields = { session_id = { type = "string" }, project = { type = "string" }, prompt_id = { type = "string" }, command_name = { type = "string" } }
 group_key = "command_name"
 
 [[kind]]
 name = "compaction"
+description = """\
+  One record per context compaction, with what triggered it."""
 fields = { session_id = { type = "string" }, project = { type = "string" }, prompt_id = { type = "string" }, trigger = { type = "string" } }
 group_key = "session_id"
 
 [[kind]]
 name = "check"
+description = """\
+  One record per run of a check or command, as its producer reported it."""
 fields = { name = { type = "string", required = true }, suite = { type = "string" }, outcome = { type = "string", required = true }, duration_s = { type = "number", unit = "s" }, exit_code = { type = "integer" }, signal = { type = "string" } }
 group_key = "name"
 measures = ["duration_s"]
 
 [[kind]]
 name = "claude.api_request"
+description = """\
+  One record per API request Claude Code reported while a receiver ran, side requests such as \
+  compaction and summaries included. `cost_usd` is an estimate, not a charge. `claude.response` \
+  and the report's `cost` section measure the same usage: never add them. For cost by branch, \
+  relate `claude.response`; the group without a branch is cost no branch is known for, never \
+  spread over the others."""
 fields = { session_id = { type = "string", required = true }, request_id = { type = "string" }, model = { type = "string" }, agent = { type = "string" }, skill = { type = "string" }, query_source = { type = "string" }, cost_usd = { type = "number", unit = "USD" }, duration_ms = { type = "number", unit = "ms" }, input_tokens = { type = "integer", unit = "tokens" }, output_tokens = { type = "integer", unit = "tokens" }, cache_read_tokens = { type = "integer", unit = "tokens" }, cache_creation_tokens = { type = "integer", unit = "tokens" } }
 group_key = "model"
 identity = "request_id"
@@ -99,54 +121,57 @@ measures = ["cost_usd", "duration_ms", "input_tokens", "output_tokens", "cache_r
 
 [[kind]]
 name = "claude.hook"
+description = """\
+  One record per batch of hooks run together for one event. `duration_ms` is the whole batch's and \
+  cannot be split into single hooks."""
 fields = { session_id = { type = "string", required = true }, hook_event = { type = "string" }, hook_name = { type = "string" }, num_hooks = { type = "integer" }, num_success = { type = "integer" }, num_blocking = { type = "integer" }, num_non_blocking_error = { type = "integer" }, num_cancelled = { type = "integer" }, duration_ms = { type = "number", unit = "ms" } }
 group_key = "hook_name"
 measures = ["duration_ms", "num_hooks", "num_success", "num_blocking", "num_non_blocking_error", "num_cancelled"]
 
-# One record per model response Claude Code wrote to a session transcript, the main conversation's
-# and each subagent's, read when a turn, a subagent or the session ends. The token counts are the
-# API's usage for that response, the figures a native `claude.api_request` with the same
-# `request_id` carries, and no cost is derived from them. Requests Claude Code makes outside the
-# conversation (compaction, summaries, titles, web-fetch digests, side questions, suggestions) never
-# reach the transcript, so these totals understate an account's usage and are never added to
-# `claude.api_request`. An entry reporting no tokens is not a billed response (Claude Code writes one
+# Read from the session transcripts when a turn, a subagent or the session ends. The token counts are
+# the API's usage for the response, the figures a native `claude.api_request` with the same
+# `request_id` carries. An entry reporting no tokens is not a billed response (Claude Code writes one
 # for a request it refused, at a usage limit for one, and for history a subagent inherits) and is not
 # recorded. A forked session starts with a copy of its parent's responses: each request is recorded
-# once, under the session whose transcript was read first. `branch` is the branch Claude Code wrote
-# on the response's entry for the agent's working directory, so a session's or an agent's tokens
-# split across the branches it moved between, which a `session` start's `branch` cannot do. It
-# follows the working directory, not the files a request changed, and Claude Code can write the
-# previous branch for a while after the directory changes, so it apportions tokens approximately.
-# An isolated subagent works on its own `worktree-agent-<id>` branch. As for a `session` start, it
-# is absent where no branch is checked out.
+# once, under the session whose transcript was read first. `branch` is what Claude Code wrote on the
+# entry, so a session's tokens split across the branches it moved between; it can stay the previous
+# one for a while after the directory changes, and is absent where no branch is checked out.
 [[kind]]
 name = "claude.response"
+description = """\
+  One record per model response in a Claude Code conversation, subagents included. It has no cost \
+  and lacks side requests such as compaction and summaries. `claude.api_request` measures the same \
+  usage: never add them. `input_tokens` excludes the cached parts. `branch` is the working \
+  directory's, not that of the files a request changed, so a split by branch is approximate, and \
+  names repeat across repositories."""
 fields = { session_id = { type = "string", required = true }, request_id = { type = "string", required = true }, project = { type = "string" }, model = { type = "string" }, agent_id = { type = "string" }, branch = { type = "string" }, input_tokens = { type = "integer", unit = "tokens" }, output_tokens = { type = "integer", unit = "tokens" }, cache_read_tokens = { type = "integer", unit = "tokens" }, cache_creation_tokens = { type = "integer", unit = "tokens" } }
 group_key = "model"
 identity = "request_id"
 measures = ["output_tokens", "input_tokens", "cache_read_tokens", "cache_creation_tokens"]
 
-# One record per model response Codex wrote to its session files. `input_tokens` is the whole prompt,
-# with `cached_input_tokens` and `cache_write_input_tokens` parts of it, and `output_tokens` includes
-# `reasoning_output_tokens`; `input_tokens` in `claude.response` excludes the cached parts, so the two
-# are compared only after adding those. Codex records no cost there, and before 0.174 no model.
 # `session_id` is the conversation the operator started. `agent_id` names the subagent or review
 # thread a response belongs to and `agent` its role; both are absent for the main agent. An automatic
-# approval review is recorded under the thread it reviewed, with `guardian` as its `agent`. `branch`
-# is the one checked out when the thread started.
+# approval review is recorded under the thread it reviewed.
 [[kind]]
 name = "codex.response"
+description = """\
+  One record per model response in Codex's session files, subagents, reviews and automatic \
+  approval reviews (`agent` is `guardian`) included. `input_tokens` is the whole prompt with its \
+  cached parts, unlike in `claude.response`, and `output_tokens` includes \
+  `reasoning_output_tokens`. Codex writes no cost, so none can be given, and before 0.174 no \
+  `model`. `branch` is the one checked out when the thread started."""
 fields = { session_id = { type = "string", required = true }, response_id = { type = "string", required = true }, project = { type = "string" }, model = { type = "string" }, agent_id = { type = "string" }, agent = { type = "string" }, branch = { type = "string" }, input_tokens = { type = "integer", unit = "tokens" }, cached_input_tokens = { type = "integer", unit = "tokens" }, cache_write_input_tokens = { type = "integer", unit = "tokens" }, output_tokens = { type = "integer", unit = "tokens" }, reasoning_output_tokens = { type = "integer", unit = "tokens" } }
 group_key = "model"
 identity = "response_id"
 measures = ["output_tokens", "input_tokens", "cached_input_tokens", "cache_write_input_tokens", "reasoning_output_tokens"]
 
-# One record per Codex tool call that ran. `tool_name` is Codex's own name for the call: the item
-# type for a built-in tool (`CommandExecution`, `FileChange`), `mcp__<server>__<tool>` for an MCP
-# tool. `ok` is 0 for a call Codex marked failed, which a command is when it exits nonzero, and
-# absent for a tool Codex gives no status. A call declined before it ran is not recorded.
+# A call declined before it ran is not recorded.
 [[kind]]
 name = "codex.tool"
+description = """\
+  One record per Codex tool call that ran. `tool_name` is Codex's item type (`CommandExecution`, \
+  `FileChange`) or `mcp__<server>__<tool>`. `ok` is 0 for a failed call, a command that exited \
+  nonzero included, and absent where Codex gives no outcome."""
 fields = { session_id = { type = "string", required = true }, tool_use_id = { type = "string", required = true }, project = { type = "string" }, agent_id = { type = "string" }, tool_name = { type = "string" }, duration_ms = { type = "number", unit = "ms" }, ok = { type = "integer" } }
 group_key = "tool_name"
 identity = "tool_use_id"

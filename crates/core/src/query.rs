@@ -162,6 +162,7 @@ pub fn section(cfg: &Config, spec: &KindSpec, q: &Query) -> crate::Result<Sectio
             let scope = related_scope(q);
             let section = RelationSection {
                 kind: related.name.clone(),
+                description: related.description.clone(),
                 identity: relation.identity().into(),
                 retained_since: oldest(&transaction, related, &scope, &resolved)?,
                 contracts: contract_counts(&transaction, related, &scope, &resolved)?,

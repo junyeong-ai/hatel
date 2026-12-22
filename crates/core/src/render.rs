@@ -521,6 +521,7 @@ mod tests {
             contract: "current".into(),
             contracts: Vec::new(),
             kind: kind.to_string(),
+            description: None,
             mode: Default::default(),
             group_by: "tool_name".to_string(),
             sort_by: Some("duration_ms".to_string()),
@@ -684,6 +685,7 @@ mod tests {
         s.group_by = "branch".to_string();
         s.relation = Some(crate::report::RelationSection {
             kind: "claude.response".to_string(),
+            description: None,
             identity: "request_id".to_string(),
             retained_since: Some("2026-01-20T00:00:00Z".to_string()),
             contracts: vec![crate::query::ContractCount {

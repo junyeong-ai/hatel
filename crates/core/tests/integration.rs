@@ -149,6 +149,11 @@ fn core_registry_is_self_consistent() {
                 spec.name
             );
         }
+        assert!(
+            spec.description.is_some(),
+            "{} tells its reader nothing",
+            spec.name
+        );
     }
     assert!(reg.kind("tool").is_some());
     assert!(reg.kind("memory").is_some());
@@ -258,6 +263,16 @@ fn contract_identity_changes_are_distinct_from_query_defaults() {
             .unwrap()
             .schema_id,
         a.schema_id
+    );
+    let described = hatel_core::KindSpec::from_raw(
+        toml::from_str(&format!("{schema}description='what it is'\n")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(described.schema_id, a.schema_id);
+    assert_eq!(
+        serde_json::to_string(&described.definition()).unwrap(),
+        serde_json::to_string(&a.definition()).unwrap(),
+        "a build that does not know the key still reads the stored definition"
     );
 }
 
@@ -1608,6 +1623,7 @@ fn an_identity_must_name_a_field_of_its_kind() {
         redact: vec![],
         measures: vec!["ms".into()],
         identity: identity.map(str::to_string),
+        description: None,
     };
     assert!(KindSpec::from_raw(raw(Some("id"))).is_ok());
     assert!(

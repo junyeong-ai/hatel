@@ -45,6 +45,8 @@ pub struct KindSpec {
     /// Event reports select the earliest matching record per group. Snapshot reports select
     /// the latest record per project and entity before applying payload filters or grouping.
     pub identity: Option<String>,
+    /// What a record is and what its figures do not say, for whoever queries the Kind.
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
@@ -72,6 +74,10 @@ pub struct KindSpecRaw {
     pub measures: Vec<String>,
     #[serde(default)]
     pub identity: Option<String>,
+    /// Explains the Kind without defining it, so it is in neither the contract's digest nor the
+    /// stored definition: rewording it leaves no new contract in a ledger.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 fn default_version() -> u32 {
@@ -210,9 +216,11 @@ impl KindSpec {
             redact,
             measures: raw.measures,
             identity: raw.identity,
+            description: raw.description,
         })
     }
 
+    /// What the ledger stores beside the records written under this contract.
     pub fn definition(&self) -> KindSpecRaw {
         KindSpecRaw {
             name: self.name.clone(),
@@ -223,6 +231,7 @@ impl KindSpec {
             redact: self.redact.iter().cloned().collect(),
             measures: self.measures.clone(),
             identity: self.identity.clone(),
+            description: None,
         }
     }
 

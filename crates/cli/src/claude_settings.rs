@@ -1979,6 +1979,7 @@ mod tests {
                 redact: vec![],
                 measures: vec![],
                 identity: None,
+                description: None,
             })
             .unwrap(),
         )

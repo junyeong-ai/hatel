@@ -213,6 +213,7 @@ printf '%s\n' '[{"kind":"check","payload":{"name":"lint","outcome":"passed"}}]' 
 | `fields` | The fields to store. Types are `string`, `number`, `integer`, `boolean`, `array`, `object` and `any`. An undeclared field is dropped with a warning |
 | `group_key`, `measures` | The field a report groups by and the numeric fields it sums, by default |
 | `redact` | Fields replaced by a hash before storage |
+| `description` | What a record is and what its figures do not say. JSON answers and `hatel kinds` carry it |
 | `mode`, `identity` | Whether records are events or snapshots, and the ID field of what they describe |
 
 - `key=value` is a string and `key:=value` is a JSON value.
@@ -262,7 +263,7 @@ A snapshot picks the latest record **before** it applies filters, so an older st
 | Change | Earlier records |
 |---|---|
 | Adding an optional field, removing a field, making a required field optional | Still read |
-| Changing `group_key` or `measures` | Still read |
+| Changing `group_key`, `measures` or `description` | Still read |
 | Changing a type, unit or `redact`; adding a required field; changing a snapshot’s `identity` | Counted, not read |
 
 Raise `version` when a field’s meaning changes. A pending delivery is cancelled once it cannot be read or carries a removed field.
