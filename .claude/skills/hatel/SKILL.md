@@ -1,13 +1,13 @@
 ---
 name: hatel
-version: 0.31.2
+version: 0.32.0
 description: Records and queries local telemetry with hatel, including custom domain Kinds, check executions, state snapshots, Claude Code cost and token usage, Codex token usage and tool calls, instruction loads, duration percentiles, individual records over fixed before/after periods, storage diagnosis, disk usage and retention, and selective downstream delivery including Claude Code traces. Use when configuring hatel, investigating missing measurements, or reporting recorded usage and outcomes.
 allowed-tools: Bash(hatel report *) Bash(hatel records *) Bash(hatel kinds *) Bash(hatel doctor *) Bash(hatel deliveries *)
 ---
 
 # Hatel
 
-This skill targets 0.31.2. `hatel <command> --help` and `hatel kinds --json` state the installed
+This skill targets 0.32.0. `hatel <command> --help` and `hatel kinds --json` state the installed
 contract. This file holds what they do not: what cannot be undone, how to read an answer, and where
 a setting belongs.
 
