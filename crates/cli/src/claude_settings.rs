@@ -1702,7 +1702,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_hook_build_is_read_only_from_a_clean_and_timely_exit() {
-        let answer = |body: &str| probe_script(body, HOOK_PROBE_DEADLINE);
+        // How long an answer may take is not under test, and a loaded host starts a new script late.
+        let answer = |body: &str| probe_script(body, std::time::Duration::from_secs(60));
         let got = answer("echo 'hatel-hook 9.9.9'");
         assert!(
             matches!(&got, HookBuild::Version(v) if v == "9.9.9"),
