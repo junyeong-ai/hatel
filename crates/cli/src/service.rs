@@ -5,13 +5,11 @@
 //! idempotent, and `--print`-able for managed or customized setups. `--restart` is what an
 //! upgrade needs: a running receiver keeps the binary it started from, so the installer restarts
 //! the service — and only if one is installed and running, never installing one as a side effect.
-//! That restart also brings a unit an earlier release wrote for this binary up to this build's, so
-//! a change to the unit reaches an upgraded install; a unit edited by hand or written for another
-//! binary is kept. Installing points a unit hatel wrote for another binary at this one, and keeps
-//! one edited by hand, since replacing it would silently drop what it sets. The unit carries
-//! nothing to configure: the receiver reads its settings from `config.toml`, as every other
-//! process does. Other platforms are reported honestly as
-//! unsupported — run `serve --all` under your own supervisor.
+//! A restart runs the unit as it is installed. Installing points a unit hatel wrote for another
+//! binary at this one, and keeps one edited by hand, since replacing it would silently drop what it
+//! sets. The unit carries nothing to configure: the receiver reads its settings from `config.toml`,
+//! as every other process does. Other platforms are reported honestly as unsupported — run
+//! `serve --all` under your own supervisor.
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::io::Write as _;
@@ -107,7 +105,7 @@ fn macos(exe: &Path, action: Action) -> i32 {
     let installed = match installed_unit(
         &path,
         exe,
-        |exe| launchd_plists(&label, exe, &log),
+        |exe| launchd_plist(&label, exe, &log),
         xml_unescape,
     ) {
         Ok(installed) => installed,
@@ -128,12 +126,6 @@ fn macos(exe: &Path, action: Action) -> i32 {
         }
         if let Some(note) = kept_unit(&path, &installed) {
             println!("{note}");
-        }
-        if installed == Installed::Earlier
-            && let Err(e) = write_launchd_unit(&path, &plist, &log)
-        {
-            eprintln!("service: {e}");
-            return 1;
         }
         return restart_agent(&target, &path, &installed);
     }
@@ -169,7 +161,9 @@ fn macos(exe: &Path, action: Action) -> i32 {
 /// The LaunchAgent that runs `serve --all --wait` from `exe`. launchd discards a job's output unless the
 /// plist names a file, so the receiver's stdout and stderr go to `log`; it waits [`STOP_TIMEOUT`]
 /// after SIGTERM, not its own shorter default, so a stop can finish draining egress; and it starts
-/// a receiver that exited early again only after [`RELAUNCH_THROTTLE`].
+/// a receiver that exited early again only after [`RELAUNCH_THROTTLE`]. It starts one again however
+/// it exited: launchd stops a job by unloading it, so a loaded receiver that exits cleanly was
+/// signalled by something else, and left stopped it would drop native telemetry unnoticed.
 #[cfg(target_os = "macos")]
 fn launchd_plist(label: &str, exe: &Path, log: &Path) -> String {
     let exe_xml = xml_escape(&exe.display().to_string());
@@ -184,7 +178,7 @@ fn launchd_plist(label: &str, exe: &Path, log: &Path) -> String {
   <key>ProgramArguments</key>
   <array><string>{exe_xml}</string><string>serve</string><string>--all</string><string>--wait</string></array>
   <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>{throttle}</integer>
   <key>ExitTimeOut</key><integer>{stop}</integer>
   <key>StandardOutPath</key><string>{log_xml}</string>
@@ -192,67 +186,6 @@ fn launchd_plist(label: &str, exe: &Path, log: &Path) -> String {
 </dict></plist>
 "#
     )
-}
-
-/// Every plist hatel writes for `exe`: this build's, then the earlier releases'.
-#[cfg(target_os = "macos")]
-fn launchd_plists(label: &str, exe: &Path, log: &Path) -> Vec<String> {
-    let mut plists = vec![launchd_plist(label, exe, log)];
-    plists.extend(earlier_launchd_plists(label, exe, log));
-    plists
-}
-
-/// The plists earlier releases wrote for `exe` (v0.1.0 to v0.3.0, v0.4.0 to v0.18.1, then v0.19.0):
-/// one still byte-equal to them is hatel's own and unedited. Changing [`launchd_plist`] adds the
-/// rendering it replaces here, with a copy in
-/// `a_plist_is_classified_by_what_wrote_it_and_for_which_binary`.
-/// `the_plist_this_build_writes_is_pinned` fails on the change but cannot see the move, and without
-/// it every installed unit reads as hand-edited.
-#[cfg(target_os = "macos")]
-fn earlier_launchd_plists(label: &str, exe: &Path, log: &Path) -> Vec<String> {
-    let exe_xml = xml_escape(&exe.display().to_string());
-    let log_xml = xml_escape(&log.display().to_string());
-    vec![
-        format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>{label}</string>
-  <key>ProgramArguments</key>
-  <array><string>{exe_xml}</string><string>serve</string><string>--all</string></array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-</dict></plist>
-"#
-        ),
-        format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>{label}</string>
-  <key>ProgramArguments</key>
-  <array><string>{exe_xml}</string><string>serve</string><string>--all</string></array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
-</dict></plist>
-"#
-        ),
-        format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>{label}</string>
-  <key>ProgramArguments</key>
-  <array><string>{exe_xml}</string><string>serve</string><string>--all</string></array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
-  <key>ExitTimeOut</key><integer>15</integer>
-  <key>StandardOutPath</key><string>{log_xml}</string>
-  <key>StandardErrorPath</key><string>{log_xml}</string>
-</dict></plist>
-"#
-        ),
-    ]
 }
 
 /// Write the plist, and create the directory its log goes to, so the log does not depend on
@@ -271,9 +204,6 @@ fn write_launchd_unit(path: &Path, plist: &str, log: &Path) -> Result<(), String
 #[cfg(target_os = "macos")]
 fn restart_agent(target: &str, path: &Path, installed: &Installed) -> i32 {
     if !succeeds(Command::new("launchctl").args(["print", target])) {
-        if *installed == Installed::Earlier {
-            println!("updated the service unit to this build's");
-        }
         if installed.kept() {
             println!(
                 "the receiver service is installed but not loaded; `launchctl load -w {}` loads \
@@ -296,12 +226,7 @@ fn restart_agent(target: &str, path: &Path, installed: &Installed) -> i32 {
     };
     match restarted {
         Ok(()) => {
-            let done = if *installed == Installed::Earlier {
-                "updated the service unit to this build's and restarted the receiver"
-            } else {
-                "restarted the receiver service"
-            };
-            println!("{done}; `hatel doctor` says which build answers");
+            println!("restarted the receiver service; `hatel doctor` says which build answers");
             0
         }
         Err(e) => {
@@ -380,7 +305,7 @@ fn linux(exe: &Path, action: Action) -> i32 {
         quiet(Command::new("systemctl").args(["--user", "daemon-reload"]));
         return r;
     }
-    let installed = match installed_unit(&path, exe, systemd_units, systemd_unescape) {
+    let installed = match installed_unit(&path, exe, systemd_unit, systemd_unescape) {
         Ok(installed) => installed,
         Err(e) => {
             eprintln!("service: {e}");
@@ -398,19 +323,7 @@ fn linux(exe: &Path, action: Action) -> i32 {
         if let Some(note) = kept_unit(&path, &installed) {
             println!("{note}");
         }
-        // systemd reads a unit file on daemon-reload, so a replaced one is reloaded before the
-        // restart that applies it. A manager out of reach from here reads the file when it starts.
-        let reloaded = if installed == Installed::Earlier {
-            if let Err(e) = write_unit(&path, unit.as_bytes()) {
-                eprintln!("service: writing {}: {e}", path.display());
-                return 1;
-            }
-            println!("updated the service unit to this build's");
-            daemon_reload()
-        } else {
-            Ok(())
-        };
-        return restart_unit(&svc, &installed, reloaded);
+        return restart_unit(&svc, &installed);
     }
 
     // A unit edited by hand is kept, and restarted as it is, so an upgrade that installs still
@@ -418,7 +331,7 @@ fn linux(exe: &Path, action: Action) -> i32 {
     if installed == Some(Installed::Other) {
         eprintln!("service: {}", hand_edited(&path));
         if receiver_would_start() {
-            restart_unit(&svc, &Installed::Other, Ok(()));
+            restart_unit(&svc, &Installed::Other);
         }
         return 1;
     }
@@ -462,49 +375,21 @@ fn linux(exe: &Path, action: Action) -> i32 {
         "installed and started the systemd user unit: {}",
         path.display()
     );
-    println!("the receiver now starts on login and is restarted on failure");
+    println!("the receiver now starts at login and is kept alive");
     0
 }
 
 /// The systemd user unit that runs `serve --all --wait` from `exe`, waiting
-/// [`STOP_TIMEOUT`] after SIGTERM so a stop can finish draining egress.
+/// [`STOP_TIMEOUT`] after SIGTERM so a stop can finish draining egress. systemd does not restart a
+/// unit it was asked to stop, so a receiver that exits cleanly otherwise was signalled by something
+/// else and is started again.
 #[cfg(target_os = "linux")]
 fn systemd_unit(exe: &Path) -> String {
     let exec = systemd_exec_arg(&exe.display().to_string());
     let stop = STOP_TIMEOUT.as_secs();
     format!(
-        "[Unit]\nDescription={SERVICE_NAME} receiver\n\n[Service]\nExecStart={exec} serve --all --wait\nRestart=on-failure\nRestartSec=5\nTimeoutStopSec={stop}\n\n[Install]\nWantedBy=default.target\n"
+        "[Unit]\nDescription={SERVICE_NAME} receiver\n\n[Service]\nExecStart={exec} serve --all --wait\nRestart=always\nRestartSec=5\nTimeoutStopSec={stop}\n\n[Install]\nWantedBy=default.target\n"
     )
-}
-
-/// Every unit hatel writes for `exe`: this build's, then the earlier releases'.
-#[cfg(target_os = "linux")]
-fn systemd_units(exe: &Path) -> Vec<String> {
-    let mut units = vec![systemd_unit(exe)];
-    units.extend(earlier_systemd_units(exe));
-    units
-}
-
-/// The units earlier releases wrote for `exe` (v0.1.0 to v0.3.0, v0.4.0 to v0.18.1, then v0.19.0):
-/// one still byte-equal to them is hatel's own and unedited. Changing [`systemd_unit`] adds the
-/// rendering it replaces here, with a copy in
-/// `a_unit_is_classified_by_what_wrote_it_and_for_which_binary`.
-/// `the_systemd_unit_this_build_writes_is_pinned` fails on the change but cannot see the move, and
-/// without it every installed unit reads as hand-edited.
-#[cfg(target_os = "linux")]
-fn earlier_systemd_units(exe: &Path) -> Vec<String> {
-    let exec = systemd_exec_arg(&exe.display().to_string());
-    vec![
-        format!(
-            "[Unit]\nDescription={SERVICE_NAME} receiver\n\n[Service]\nExecStart={exec} serve --all\nRestart=always\n\n[Install]\nWantedBy=default.target\n"
-        ),
-        format!(
-            "[Unit]\nDescription={SERVICE_NAME} receiver\n\n[Service]\nExecStart={exec} serve --all\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
-        ),
-        format!(
-            "[Unit]\nDescription={SERVICE_NAME} receiver\n\n[Service]\nExecStart={exec} serve --all\nRestart=on-failure\nRestartSec=5\nTimeoutStopSec=15\n\n[Install]\nWantedBy=default.target\n"
-        ),
-    ]
 }
 
 #[cfg(target_os = "linux")]
@@ -519,11 +404,11 @@ fn daemon_reload() -> Result<(), String> {
     }
 }
 
-/// Restart the active unit `svc` once systemd has `reloaded` its file, or say how to start one that
-/// is not active: one not active was stopped on purpose, or its manager is out of reach from here
-/// (no session bus), and a restart is not the place to start one or to fail an install.
+/// Restart the active unit `svc`, or say how to start one that is not active: one not active was
+/// stopped on purpose, or its manager is out of reach from here (no session bus), and a restart is
+/// not the place to start one or to fail an install.
 #[cfg(target_os = "linux")]
-fn restart_unit(svc: &str, installed: &Installed, reloaded: Result<(), String>) -> i32 {
+fn restart_unit(svc: &str, installed: &Installed) -> i32 {
     if !succeeds(Command::new("systemctl").args(["--user", "is-active", "--quiet", svc])) {
         let start = if installed.kept() {
             format!("`systemctl --user start {svc}` starts it as it is")
@@ -534,18 +419,7 @@ fn restart_unit(svc: &str, installed: &Installed, reloaded: Result<(), String>) 
             "the receiver service is installed but not running (or its manager is not \
              reachable from here); {start}"
         );
-        if let Err(e) = reloaded {
-            println!(
-                "systemd has not read the updated unit yet ({e}); it reads it at the next \
-                 `systemctl --user daemon-reload`, or when the user manager next starts"
-            );
-        }
         return 0;
-    }
-    // A restart after a failed reload would run the definition systemd loaded before.
-    if let Err(e) = reloaded {
-        eprintln!("service: {e}; the receiver keeps the unit systemd loaded before");
-        return 1;
     }
     match Command::new("systemctl")
         .args(["--user", "try-restart", svc])
@@ -572,12 +446,9 @@ fn restart_unit(svc: &str, installed: &Installed, reloaded: Result<(), String>) 
 enum Installed {
     /// Byte-equal to this build's.
     Current,
-    /// Byte-equal to what an earlier release wrote for this binary: hatel's own and unedited, so
-    /// replacing it loses nothing.
-    Earlier,
-    /// What this build or an earlier release wrote for the binary it names. `hatel service` points
-    /// it at this binary, which is how a moved install is repointed; a restart from this binary
-    /// keeps it, since a restart run from a development checkout must not move the service there.
+    /// What this build writes for the binary it names. `hatel service` points it at this binary,
+    /// which is how a moved install is repointed; a restart from this binary keeps it, since a
+    /// restart run from a development checkout must not move the service there.
     AnotherBinary(PathBuf),
     /// Anything else, a hand edit above all. Replacing it would drop whatever it sets, so it is
     /// kept.
@@ -592,14 +463,13 @@ impl Installed {
     }
 }
 
-/// Classify the unit at `path` for `exe`: `renderings` gives every unit hatel writes for a binary,
-/// this build's first, and `unescape` inverts how they spell its path. `None` when no unit is
-/// installed.
+/// Classify the unit at `path` for `exe`: `rendering` gives the unit hatel writes for a binary, and
+/// `unescape` inverts how it spells the binary's path. `None` when no unit is installed.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn installed_unit(
     path: &Path,
     exe: &Path,
-    renderings: impl Fn(&Path) -> Vec<String>,
+    rendering: impl Fn(&Path) -> String,
     unescape: fn(&str) -> String,
 ) -> Result<Option<Installed>, String> {
     let bytes = match std::fs::read(path) {
@@ -610,32 +480,29 @@ fn installed_unit(
     let Ok(unit) = String::from_utf8(bytes) else {
         return Ok(Some(Installed::Other));
     };
-    Ok(Some(
-        match renderings(exe).iter().position(|r| *r == unit) {
-            Some(0) => Installed::Current,
-            Some(_) => Installed::Earlier,
-            None => rendered_binary(&unit, &renderings, unescape)
-                .map_or(Installed::Other, Installed::AnotherBinary),
-        },
-    ))
+    Ok(Some(if unit == rendering(exe) {
+        Installed::Current
+    } else {
+        rendered_binary(&unit, &rendering, unescape)
+            .map_or(Installed::Other, Installed::AnotherBinary)
+    }))
 }
 
-/// The binary `unit` runs when it is exactly one of `renderings` for some binary. Rendering a path
-/// no real one can contain, NUL, marks where each rendering spells the binary; `unit` must match
-/// the text around that mark, and the path between, unescaped, must render `unit` again byte for
-/// byte, so an edit anywhere, the path included, matches no rendering.
+/// The binary `unit` runs when it is exactly `rendering` for some binary. Rendering a path no real
+/// one can contain, NUL, marks where the unit spells the binary; `unit` must match the text around
+/// that mark, and the path between, unescaped, must render `unit` again byte for byte, so an edit
+/// anywhere, the path included, matches no rendering.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn rendered_binary(
     unit: &str,
-    renderings: &impl Fn(&Path) -> Vec<String>,
+    rendering: &impl Fn(&Path) -> String,
     unescape: fn(&str) -> String,
 ) -> Option<PathBuf> {
-    renderings(Path::new("\0")).iter().find_map(|template| {
-        let (head, tail) = template.split_once('\0')?;
-        let spelled = unit.strip_prefix(head)?.strip_suffix(tail)?;
-        let exe = PathBuf::from(unescape(spelled));
-        renderings(&exe).iter().any(|r| r == unit).then_some(exe)
-    })
+    let template = rendering(Path::new("\0"));
+    let (head, tail) = template.split_once('\0')?;
+    let spelled = unit.strip_prefix(head)?.strip_suffix(tail)?;
+    let exe = PathBuf::from(unescape(spelled));
+    (rendering(&exe) == unit).then_some(exe)
 }
 
 /// Whether a receiver started now would serve: the checks `serve` makes first, as this process
@@ -653,11 +520,12 @@ fn receiver_would_start() -> bool {
     }
 }
 
-/// Why a restart keeps the unit at `path`, and how to replace it; `None` for one it replaces.
+/// Why a restart runs a unit at `path` that this build does not write for this binary, and how to
+/// replace it.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn kept_unit(path: &Path, installed: &Installed) -> Option<String> {
     match installed {
-        Installed::Current | Installed::Earlier => None,
+        Installed::Current => None,
         Installed::AnotherBinary(runs) => Some(format!(
             "kept the installed unit {}, which runs {} rather than this binary; `hatel service` \
              points it at this one",
@@ -668,15 +536,15 @@ fn kept_unit(path: &Path, installed: &Installed) -> Option<String> {
     }
 }
 
-/// Why the unit at `path`, which no release wrote, is kept, and how to replace it.
+/// Why the unit at `path`, which this build did not write, is kept, and how to replace it.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn hand_edited(path: &Path) -> String {
     format!(
-        "kept the installed unit {}, which is not one this build or an earlier release wrote. This \
-         build's configures nothing: to switch to it, move what this one sets into the default \
-         config.toml (HATEL_PLUGINS as `plugins`, storage variables under [storage], a HATEL_CONFIG \
-         file's contents into that file), then run `hatel service --remove` and `hatel service` \
-         (`hatel service --print` shows this build's unit)",
+        "kept the installed unit {}, which is not the one this build writes (`hatel service \
+         --print` shows it). To switch to that one, which configures nothing, move what this one \
+         sets into the default config.toml (HATEL_PLUGINS as `plugins`, storage variables under \
+         [storage], a HATEL_CONFIG file's contents into that file), then run `hatel service \
+         --remove` and `hatel service`",
         path.display()
     )
 }
@@ -790,63 +658,23 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn the_launchd_agent_starts_a_receiver_that_exited_early_only_after_the_throttle() {
+    fn the_launchd_agent_starts_a_receiver_again_however_it_exited_and_an_early_exit_only_throttled()
+     {
         let plist = launchd_plist(
             "dev.hatel",
             Path::new("/opt/hatel"),
             Path::new("/Users/u/Library/Logs/hatel/serve.log"),
         );
+        assert!(plist.contains("<key>KeepAlive</key><true/>"));
         let throttle = RELAUNCH_THROTTLE.as_secs();
         assert!(plist.contains(&format!(
             "<key>ThrottleInterval</key><integer>{throttle}</integer>"
         )));
     }
 
-    /// What v0.1.0 to v0.3.0 wrote as `/Users/u/.local/bin/hatel`'s agent.
-    #[cfg(target_os = "macos")]
-    const PLIST_V0_3_0: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>dev.hatel</string>
-  <key>ProgramArguments</key>
-  <array><string>/Users/u/.local/bin/hatel</string><string>serve</string><string>--all</string></array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-</dict></plist>
-"#;
-
-    /// What v0.18.1 wrote as `/Users/u/.local/bin/hatel`'s agent: an installed plist, copied.
-    #[cfg(target_os = "macos")]
-    const PLIST_V0_18_1: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>dev.hatel</string>
-  <key>ProgramArguments</key>
-  <array><string>/Users/u/.local/bin/hatel</string><string>serve</string><string>--all</string></array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
-</dict></plist>
-"#;
-
-    /// What v0.19.0 wrote as `/Users/u/.local/bin/hatel`'s agent.
-    #[cfg(target_os = "macos")]
-    const PLIST_V0_19_0: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>dev.hatel</string>
-  <key>ProgramArguments</key>
-  <array><string>/Users/u/.local/bin/hatel</string><string>serve</string><string>--all</string></array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
-  <key>ExitTimeOut</key><integer>15</integer>
-  <key>StandardOutPath</key><string>/Users/u/Library/Logs/hatel/serve.log</string>
-  <key>StandardErrorPath</key><string>/Users/u/Library/Logs/hatel/serve.log</string>
-</dict></plist>
-"#;
-
     #[cfg(target_os = "macos")]
     #[test]
-    fn a_plist_is_classified_by_what_wrote_it_and_for_which_binary() {
+    fn a_plist_is_classified_by_whether_hatel_wrote_it_and_for_which_binary() {
         let exe = Path::new("/Users/u/.local/bin/hatel");
         let log = Path::new("/Users/u/Library/Logs/hatel/serve.log");
         let dir = tempfile::tempdir().unwrap();
@@ -856,22 +684,13 @@ mod tests {
             installed_unit(
                 &path,
                 exe,
-                |exe| launchd_plists("dev.hatel", exe, log),
+                |exe| launchd_plist("dev.hatel", exe, log),
                 xml_unescape,
             )
             .unwrap()
         };
-        assert_eq!(
-            classify(&launchd_plist("dev.hatel", exe, log)),
-            Some(Installed::Current)
-        );
-        assert_eq!(classify(PLIST_V0_3_0), Some(Installed::Earlier));
-        assert_eq!(classify(PLIST_V0_18_1), Some(Installed::Earlier));
-        assert_eq!(classify(PLIST_V0_19_0), Some(Installed::Earlier));
-        assert_eq!(
-            classify(&PLIST_V0_18_1.replace(exe.to_str().unwrap(), "/src/target/debug/hatel")),
-            Some(Installed::AnotherBinary("/src/target/debug/hatel".into())),
-        );
+        let plist = launchd_plist("dev.hatel", exe, log);
+        assert_eq!(classify(&plist), Some(Installed::Current));
         assert_eq!(
             classify(&launchd_plist(
                 "dev.hatel",
@@ -880,13 +699,13 @@ mod tests {
             )),
             Some(Installed::AnotherBinary("/opt/a&b/hatel".into())),
         );
-        let environment = PLIST_V0_18_1.replace(
+        let environment = plist.replace(
             "  <key>RunAtLoad</key>",
             "  <key>EnvironmentVariables</key><dict><key>HATEL_RETENTION_DAYS</key>\
              <string>365</string></dict>\n  <key>RunAtLoad</key>",
         );
         assert_eq!(classify(&environment), Some(Installed::Other));
-        let argument = PLIST_V0_18_1.replace(
+        let argument = plist.replace(
             "/hatel</string>",
             "/hatel</string><string>--verbose</string>",
         );
@@ -900,7 +719,7 @@ mod tests {
             installed_unit(
                 &path,
                 exe,
-                |exe| launchd_plists("dev.hatel", exe, log),
+                |exe| launchd_plist("dev.hatel", exe, log),
                 xml_unescape
             )
             .unwrap(),
@@ -908,76 +727,28 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn the_plist_this_build_writes_is_pinned() {
-        // A restart replaces only a unit byte-equal to an earlier rendering, so a change to this
-        // one also moves it into `earlier_launchd_plists`; otherwise an upgrade keeps every
-        // installed unit as it is.
-        let plist = launchd_plist(
-            "dev.hatel",
-            Path::new("/Users/u/.local/bin/hatel"),
-            Path::new("/Users/u/Library/Logs/hatel/serve.log"),
-        );
-        assert_eq!(
-            plist,
-            r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>dev.hatel</string>
-  <key>ProgramArguments</key>
-  <array><string>/Users/u/.local/bin/hatel</string><string>serve</string><string>--all</string><string>--wait</string></array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
-  <key>ThrottleInterval</key><integer>300</integer>
-  <key>ExitTimeOut</key><integer>15</integer>
-  <key>StandardOutPath</key><string>/Users/u/Library/Logs/hatel/serve.log</string>
-  <key>StandardErrorPath</key><string>/Users/u/Library/Logs/hatel/serve.log</string>
-</dict></plist>
-"#
-        );
-    }
-
-    /// What v0.1.0 to v0.3.0 wrote as `/home/u/.local/bin/hatel`'s unit.
-    #[cfg(target_os = "linux")]
-    const UNIT_V0_3_0: &str = "[Unit]\nDescription=hatel receiver\n\n[Service]\nExecStart=\"/home/u/.local/bin/hatel\" serve --all\nRestart=always\n\n[Install]\nWantedBy=default.target\n";
-
-    /// What v0.19.0 wrote as `/home/u/.local/bin/hatel`'s unit.
-    #[cfg(target_os = "linux")]
-    const UNIT_V0_19_0: &str = "[Unit]\nDescription=hatel receiver\n\n[Service]\nExecStart=\"/home/u/.local/bin/hatel\" serve --all\nRestart=on-failure\nRestartSec=5\nTimeoutStopSec=15\n\n[Install]\nWantedBy=default.target\n";
-
-    /// What v0.18.1 wrote as `/home/u/.local/bin/hatel`'s unit.
-    #[cfg(target_os = "linux")]
-    const UNIT_V0_18_1: &str = "[Unit]\nDescription=hatel receiver\n\n[Service]\nExecStart=\"/home/u/.local/bin/hatel\" serve --all\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n";
-
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_unit_is_classified_by_what_wrote_it_and_for_which_binary() {
+    fn a_unit_is_classified_by_whether_hatel_wrote_it_and_for_which_binary() {
         let exe = Path::new("/home/u/.local/bin/hatel");
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("hatel.service");
         let classify = |text: &str| {
             std::fs::write(&path, text).unwrap();
-            installed_unit(&path, exe, systemd_units, systemd_unescape).unwrap()
+            installed_unit(&path, exe, systemd_unit, systemd_unescape).unwrap()
         };
-        assert_eq!(classify(&systemd_unit(exe)), Some(Installed::Current));
-        assert_eq!(classify(UNIT_V0_3_0), Some(Installed::Earlier));
-        assert_eq!(classify(UNIT_V0_18_1), Some(Installed::Earlier));
-        assert_eq!(classify(UNIT_V0_19_0), Some(Installed::Earlier));
-        assert_eq!(
-            classify(&UNIT_V0_18_1.replace(exe.to_str().unwrap(), "/src/target/debug/hatel")),
-            Some(Installed::AnotherBinary("/src/target/debug/hatel".into())),
-        );
+        let unit = systemd_unit(exe);
+        assert_eq!(classify(&unit), Some(Installed::Current));
         assert_eq!(
             classify(&systemd_unit(Path::new("/opt/100%/ha\"t\\el"))),
             Some(Installed::AnotherBinary("/opt/100%/ha\"t\\el".into())),
         );
-        let environment = UNIT_V0_18_1.replace(
+        let environment = unit.replace(
             "[Service]\n",
             "[Service]\nEnvironment=HATEL_RETENTION_DAYS=365\n",
         );
         assert_eq!(classify(&environment), Some(Installed::Other));
-        let argument = UNIT_V0_18_1.replace("hatel\" serve", "hatel\" \"--verbose\" serve");
+        let argument = unit.replace("hatel\" serve", "hatel\" \"--verbose\" serve");
         assert_eq!(
             classify(&argument),
             Some(Installed::Other),
@@ -987,20 +758,9 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn the_systemd_unit_this_build_writes_is_pinned() {
-        // A restart replaces only a unit byte-equal to an earlier rendering, so a change to this
-        // one also moves it into `earlier_systemd_units`; otherwise an upgrade keeps every
-        // installed unit as it is.
-        assert_eq!(
-            systemd_unit(Path::new("/home/u/.local/bin/hatel")),
-            "[Unit]\nDescription=hatel receiver\n\n[Service]\nExecStart=\"/home/u/.local/bin/hatel\" serve --all --wait\nRestart=on-failure\nRestartSec=5\nTimeoutStopSec=15\n\n[Install]\nWantedBy=default.target\n"
-        );
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn the_systemd_unit_waits_out_a_draining_stop() {
+    fn the_systemd_unit_waits_out_a_draining_stop_and_starts_again_after_any_other_exit() {
         let unit = systemd_unit(Path::new("/opt/hatel"));
+        assert!(unit.contains("\nRestart=always\n"));
         let stop = STOP_TIMEOUT.as_secs();
         assert!(unit.contains(&format!("\nTimeoutStopSec={stop}\n")));
     }

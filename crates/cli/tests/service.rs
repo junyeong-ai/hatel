@@ -24,35 +24,12 @@ mod unreachable_manager {
         (home, unit)
     }
 
-    /// The unit the releases before this one wrote for `exe`.
-    fn earlier_unit(exe: &Path) -> String {
-        let exe = exe.display().to_string();
-        if cfg!(target_os = "macos") {
-            let exe = exe
-                .replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;");
-            format!(
-                r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>dev.hatel</string>
-  <key>ProgramArguments</key>
-  <array><string>{exe}</string><string>serve</string><string>--all</string></array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
-</dict></plist>
-"#
-            )
-        } else {
-            let exe = exe
-                .replace('\\', "\\\\")
-                .replace('"', "\\\"")
-                .replace('%', "%%");
-            format!(
-                "[Unit]\nDescription=hatel receiver\n\n[Service]\nExecStart=\"{exe}\" serve --all\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
-            )
-        }
+    /// The unit this build writes for `binary`.
+    fn unit_for(home: &Path, binary: &Path) -> String {
+        let print = service(home, &["--print"]);
+        String::from_utf8(print.stdout)
+            .unwrap()
+            .replace(exe().to_str().unwrap(), binary.to_str().unwrap())
     }
 
     /// `unit` with an environment variable set, as a hand edit sets one.
@@ -76,11 +53,6 @@ mod unreachable_manager {
         std::fs::create_dir_all(unit.parent().unwrap()).unwrap();
         std::fs::write(unit, &text).unwrap();
         text
-    }
-
-    /// An installed unit an earlier release wrote.
-    fn install_earlier(unit: &Path) -> String {
-        install(unit, earlier_unit(&exe()))
     }
 
     /// No `launchctl` or `systemctl` on PATH: the command can only answer from what it checks
@@ -108,34 +80,17 @@ mod unreachable_manager {
     }
 
     #[test]
-    fn a_restart_brings_a_unit_an_earlier_release_wrote_up_to_this_builds() {
-        let (home, unit) = home("");
-        install_earlier(&unit);
-        let out = service(home.path(), &["--restart"]);
-        assert!(
-            out.status.success(),
-            "stderr: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let print = service(home.path(), &["--print"]);
-        assert_eq!(
-            std::fs::read_to_string(&unit).unwrap(),
-            String::from_utf8(print.stdout).unwrap()
-        );
-    }
-
-    #[test]
     fn a_restart_into_a_configuration_the_receiver_rejects_changes_nothing() {
         let (home, unit) = home("pluginz = []\n");
-        let earlier = install_earlier(&unit);
+        let installed = install(&unit, unit_for(home.path(), &exe()));
         refused(&service(home.path(), &["--restart"]));
-        assert_eq!(std::fs::read_to_string(&unit).unwrap(), earlier);
+        assert_eq!(std::fs::read_to_string(&unit).unwrap(), installed);
     }
 
     #[test]
     fn a_restart_keeps_a_unit_for_another_binary() {
         let (home, unit) = home("");
-        let elsewhere = install(&unit, earlier_unit(Path::new("/elsewhere/hatel")));
+        let elsewhere = install(&unit, unit_for(home.path(), Path::new("/elsewhere/hatel")));
         let out = service(home.path(), &["--restart"]);
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success(), "stdout: {stdout}");
@@ -153,20 +108,19 @@ mod unreachable_manager {
     #[test]
     fn an_install_points_a_unit_for_another_binary_at_this_one() {
         let (home, unit) = home("");
-        install(&unit, earlier_unit(Path::new("/elsewhere/hatel")));
+        install(&unit, unit_for(home.path(), Path::new("/elsewhere/hatel")));
         // The unit is written before the manager is asked to load it, which fails here.
         service(home.path(), &[]);
-        let print = service(home.path(), &["--print"]);
         assert_eq!(
             std::fs::read_to_string(&unit).unwrap(),
-            String::from_utf8(print.stdout).unwrap()
+            unit_for(home.path(), &exe())
         );
     }
 
     #[test]
     fn an_install_keeps_a_unit_edited_by_hand() {
         let (home, unit) = home("");
-        let edited = install(&unit, edited(&earlier_unit(&exe())));
+        let edited = install(&unit, edited(&unit_for(home.path(), &exe())));
         let out = service(home.path(), &[]);
         let stderr = String::from_utf8_lossy(&out.stderr);
         let stdout = String::from_utf8_lossy(&out.stdout);

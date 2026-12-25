@@ -357,7 +357,7 @@ home = "/Users/me/.codex"
 | 전달 상태를 볼 때 | 로컬 기록은 `hatel deliveries`, Claude Code 신호는 `hatel doctor` |
 | 수신기 로그를 볼 때 | macOS는 `~/Library/Logs/hatel/serve.log`, Linux는 `journalctl --user -u hatel` |
 | 원장을 백업할 때 | 파일을 복사하지 않고 [SQLite backup API](https://www.sqlite.org/backup.html)를 씁니다 |
-| 새 원장으로 시작할 때 | 수신기를 멈추고 `telemetry.db`를 `-wal`, `-shm` 파일과 함께 옮깁니다 |
+| 새 원장으로 시작할 때 | `hatel service --remove`로 수신기를 멈추고 `telemetry.db`를 `-wal`, `-shm` 파일과 함께 옮긴 뒤 `hatel service`를 실행합니다. 종료 신호만 보내면 서비스가 수신기를 다시 띄웁니다 |
 | 제거할 때 | `scripts/uninstall.sh`를 실행합니다. 수집한 데이터와 설정은 남습니다 |
 
 ## 개인정보와 범위

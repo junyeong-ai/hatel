@@ -357,7 +357,7 @@ A variable applies only to the process that receives it. Set for hooks alone, it
 | You want delivery states | `hatel deliveries` for local records, `hatel doctor` for Claude Code signals |
 | You want the receiver’s log | `~/Library/Logs/hatel/serve.log` on macOS, `journalctl --user -u hatel` on Linux |
 | You back up the ledger | Use the [SQLite backup API](https://www.sqlite.org/backup.html) instead of copying the file |
-| You start a new ledger | Stop the receiver and move `telemetry.db` aside with its `-wal` and `-shm` files |
+| You start a new ledger | Stop the receiver with `hatel service --remove`, move `telemetry.db` aside with its `-wal` and `-shm` files, then run `hatel service`. The service starts a receiver again if you only signal it |
 | You uninstall | Run `scripts/uninstall.sh`. Collected data and configuration stay |
 
 ## Privacy and scope

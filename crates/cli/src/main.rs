@@ -180,8 +180,8 @@ enum Command {
         /// Print the unit file instead of installing it.
         #[arg(long, conflicts_with = "restart")]
         print: bool,
-        /// Restart the installed service so it runs the binary now on disk, first rewriting a unit
-        /// an earlier release wrote; a service that is missing or stopped is not started.
+        /// Restart the installed service so it runs the binary now on disk; a service that is
+        /// missing or stopped is not started.
         #[arg(long)]
         restart: bool,
     },

@@ -146,7 +146,7 @@ fn layout(conn: &Connection) -> crate::Result<Layout> {
 
 fn unsupported(version: i64) -> crate::Error {
     storage(format!(
-        "SQLite schema {version} is not one this build created (it reads {DATABASE_VERSION}); to start a new store, stop the receiver and move telemetry.db aside with its -wal and -shm files"
+        "SQLite schema {version} is not one this build created (it reads {DATABASE_VERSION}); to start a new store, stop the receiver (`hatel service --remove` if the service runs it) and move telemetry.db aside with its -wal and -shm files"
     ))
 }
 
