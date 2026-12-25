@@ -178,7 +178,10 @@ fn connect(
     let conn = Connection::open_with_flags(path, flags)?;
     conn.busy_timeout(timeout)?;
     if conn.is_readonly(rusqlite::MAIN_DB)? {
-        return Err(storage("SQLite ledger is read-only"));
+        return Err(storage(format!(
+            "SQLite ledger {} is read-only; a sandbox must allow writes to it and to its -wal, -shm and -journal files",
+            path.display()
+        )));
     }
     crate::query::functions(&conn)?;
     Ok(conn)
