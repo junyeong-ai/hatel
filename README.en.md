@@ -231,7 +231,7 @@ printf '%s\n' '[{"kind":"check","payload":{"name":"lint","outcome":"passed"}}]' 
 | 2 | Input refused by validation | The call failed before any item |
 
 - A batch returns one result per item (`stored`, `rejected`, `failed`) in input order. Resend only the items not stored.
-- The limits are 8 MiB of standard input, 4096 items per batch and 256 KiB per payload. An MCP message above 16 MiB is dropped without a reply.
+- The limits are 8 MiB of standard input, 4096 items per batch and 256 KiB per payload. An MCP message above 16 MiB is refused with an `Invalid request` error.
 
 </details>
 

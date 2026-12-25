@@ -231,7 +231,7 @@ printf '%s\n' '[{"kind":"check","payload":{"name":"lint","outcome":"passed"}}]' 
 | 2 | 입력이 검증에서 거절됨 | 항목을 처리하기 전에 호출이 실패함 |
 
 - 배치는 항목별 결과(`stored`, `rejected`, `failed`)를 입력 순서대로 돌려줍니다. 저장되지 않은 항목만 다시 보냅니다.
-- 한도는 표준 입력 8MiB, 배치 4096개, 페이로드 하나에 256KiB입니다. 16MiB를 넘는 MCP 메시지는 응답 없이 버려집니다.
+- 한도는 표준 입력 8MiB, 배치 4096개, 페이로드 하나에 256KiB입니다. 16MiB를 넘는 MCP 메시지는 `Invalid request` 오류로 거절됩니다.
 
 </details>
 

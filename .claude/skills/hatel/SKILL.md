@@ -65,7 +65,7 @@ hatel emit check name=lint suite=quality outcome=passed duration_s:=1.25 --recei
 - Record what the producer observed. Keep timeout, spawn error and signal distinct, leave an
   unmeasured field out, and never infer an outcome from output text, a tool name or elapsed time.
 - A batch is not atomic. Resend only the items not `stored`; resending the batch duplicates the
-  rest. An MCP message above 16 MiB is dropped without a reply.
+  rest.
 - A receipt confirms local storage, not downstream delivery.
 
 A Kind is a TOML schema listed under `plugins` in `config.toml`. Add to that list and keep its other
