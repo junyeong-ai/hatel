@@ -158,6 +158,9 @@ struct SettingsFileInfo {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Report {
+    /// The ledger this process reads and writes, for a caller that must name it, as a sandbox's
+    /// write grant does. `None` where the configuration does not say which it is.
+    database: Option<PathBuf>,
     pub(crate) ok: bool,
     sections: Vec<Section>,
     settings_files: Vec<SettingsFileInfo>,
@@ -329,6 +332,7 @@ pub(crate) fn report(local: bool) -> Report {
         .all(|f| f.status != Status::Fail);
 
     Report {
+        database: (settings.is_ok() && invalid.is_empty()).then(|| cfg.database()),
         ok,
         sections,
         settings_files,
@@ -2124,6 +2128,7 @@ mod tests {
         );
         let ok = status != Status::Fail;
         Report {
+            database: None,
             ok,
             sections: vec![sec],
             settings_files: vec![SettingsFileInfo {

@@ -493,6 +493,10 @@ fn mcp_rejects_misspelled_arguments_and_marks_a_failed_diagnosis_as_an_error() {
     let diagnosis: serde_json::Value =
         serde_json::from_str(results[0]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(diagnosis["ok"], false);
+    assert!(
+        diagnosis["database"].is_null(),
+        "no default stands in for a location the configuration did not give"
+    );
 }
 
 #[test]
@@ -758,6 +762,10 @@ fn local_diagnosis_does_not_require_claude_code_settings() {
     );
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["ok"], true);
+    assert_eq!(
+        value["database"].as_str().map(std::path::Path::new),
+        Some(home.path().join("state/telemetry.db").as_path())
+    );
     assert!(value["settings_files"].as_array().unwrap().is_empty());
     assert!(
         value["sections"]
