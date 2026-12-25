@@ -5,7 +5,7 @@ members = ["crates/core", "crates/hook", "crates/cli"]
 [workspace.package]
 version = "0.32.0"
 edition = "2024"
-rust-version = "1.100.1"
+rust-version = "1.101.0"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
@@ -22,7 +22,7 @@ unicode-width = "0.2"
 etcetera = "0.11"
 rusqlite = { version = "0.44", features = ["bundled", "functions"] }
 thiserror = "2.0"
-uuid = { version = "1.29", features = ["v4"] }
+uuid = { version = "1.30", features = ["v4"] }
 clap = { version = "4.6", features = ["derive"] }
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "signal", "time", "sync"] }
 axum = "0.8"
@@ -30,7 +30,7 @@ axum = "0.8"
 # tracks the evolving spec rather than a hand-rolled JSON-RPC subset: `server`, `macros` (the
 # tool router) and `transport-io` (stdio). Its default features add `chrono`, which is
 # unmaintained (RUSTSEC-2026-0543), and hashing nothing here calls.
-rmcp = { version = "3.16.0", default-features = false, features = ["macros", "server", "transport-io"] }
+rmcp = { version = "3.17.0", default-features = false, features = ["macros", "server", "transport-io"] }
 # Receiver-only HTTP client for OTLP egress (the `serve` forward path). rustls so an https
 # downstream works without a system OpenSSL; no `json`/default features — we POST raw bytes.
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2"] }
