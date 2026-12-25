@@ -23,9 +23,7 @@ struct IndexLine {
     project_key: String,
     project_label: String,
     /// Write time (RFC-3339 UTC), so the fold picks the latest record for a session by parsed
-    /// instant rather than by file or read order. A line from before this field existed defaults to
-    /// empty, which parses to no instant and so loses to any dated record.
-    #[serde(default)]
+    /// instant rather than by file or read order.
     ts: String,
     /// A copy the receiver wrote to keep a live session's attribution past the files holding its
     /// start, not a session start. A start outranks any renewal in the fold, so a renewal that raced
@@ -158,9 +156,9 @@ struct Entry {
 
 /// Each session's attribution: its newest start's, or once no start line remains, its newest
 /// renewal's. Instants are each line's `ts` PARSED — not file/read order, and not string comparison
-/// (jiff prints variable precision, so `…:05Z` would sort after `…:05.000001Z` lexically). An empty
-/// or unparseable `ts` is `None`, which orders below any real instant, so a pre-`ts` line loses to
-/// any dated line of its kind. The fold is thus independent of how archives are ordered or interleaved — a
+/// (jiff prints variable precision, so `…:05Z` would sort after `…:05.000001Z` lexically). An
+/// unparseable `ts` is `None`, which orders below any real instant, so its line loses to any dated
+/// line of its kind. The fold is thus independent of how archives are ordered or interleaved — a
 /// re-recorded session resolves to its most recent project wherever its lines landed.
 fn latest(lines: Vec<IndexLine>) -> BTreeMap<String, Entry> {
     let mut best: BTreeMap<String, Entry> = BTreeMap::new();
@@ -349,8 +347,7 @@ mod tests {
     /// One well-formed index line, and the same bytes with its opening brace lost — a torn write,
     /// which leaves the file non-empty while nothing in it parses. Same length by construction, so
     /// the two can be written at one mtime to collide on the cache's fingerprint.
-    const GOOD_LINE: &str =
-        "{\"session_id\":\"S2\",\"project_key\":\"/k/\",\"project_label\":\"x\"}\n";
+    const GOOD_LINE: &str = "{\"session_id\":\"S2\",\"project_key\":\"/k/\",\"project_label\":\"x\",\"ts\":\"2026-06-01T00:00:00Z\"}\n";
 
     fn torn(line: &str) -> String {
         line.replacen('{', " ", 1)
@@ -466,12 +463,10 @@ mod tests {
 
     #[test]
     fn an_index_reaching_back_past_the_rotation_horizon_is_archived_and_still_attributes() {
-        // A line from before `ts` existed carries no date, so the first dated line places the file.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(INDEX_BASE);
-        let legacy = "{\"session_id\":\"S0\",\"project_key\":\"/k/a\",\"project_label\":\"a\"}\n";
         let dated = "{\"session_id\":\"S1\",\"project_key\":\"/k/b\",\"project_label\":\"b\",\"ts\":\"2026-06-01T00:00:00Z\"}\n";
-        std::fs::write(&path, format!("{legacy}{dated}")).unwrap();
+        std::fs::write(&path, dated).unwrap();
         let first = crate::ts_epoch("2026-06-01T00:00:00Z").unwrap();
         let idx = SessionIndex::new(dir.path().to_path_buf());
         let at = |rotate_before| Retention {
@@ -480,17 +475,10 @@ mod tests {
             kind_cutoffs: Default::default(),
         };
         idx.prune(&at(first));
-        assert!(
-            path.exists(),
-            "the undated line is not taken for an older one"
-        );
+        assert!(path.exists(), "its only line is inside the horizon");
         idx.prune(&at(first + 1));
-        assert!(
-            !path.exists(),
-            "archived once its first dated start is past"
-        );
+        assert!(!path.exists(), "archived once its first start is past");
         let map = idx.load();
-        assert_eq!(map.get("S0").unwrap().project_label, "a");
         assert_eq!(map.get("S1").unwrap().project_label, "b");
     }
 

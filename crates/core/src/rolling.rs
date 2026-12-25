@@ -398,7 +398,7 @@ mod tests {
     #[test]
     fn the_sweep_archives_an_active_file_by_its_oldest_dated_line() {
         // Written just now, so only the first dated line can place the file; an undated line ahead
-        // of it — one from before a timestamp existed, or a torn write — is passed over.
+        // of it, as a torn write leaves, is passed over.
         let dir = tempfile::tempdir().unwrap();
         for line in ["undated", "100", "300"] {
             append(dir.path(), "log.jsonl", line, 1 << 20).unwrap();

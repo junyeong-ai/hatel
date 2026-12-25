@@ -363,7 +363,8 @@ async fn serve(port: u16, project: Option<String>, show_all: bool, wait: bool) -
     if let Err(e) = flush_task.await {
         eprintln!("hatel: persistence worker failed: {e}");
     }
-    flush_on_stop(&state);
+    persist_cost(&state);
+    renew_index(&state);
     // Flush the export queue before exiting (a routine `service` restart would otherwise lose the
     // last, most-recent batches), bounded so an unreachable downstream can't hang the exit.
     if let Some(exporter) = &state.exporter {
@@ -971,23 +972,6 @@ fn prune_ledger(cfg: &Config, retention: &Retention) {
     }
 }
 
-/// The receiver's last write before it exits: the final totals and renewals, then a checkpoint, so
-/// a stopped receiver leaves every cost row in the snapshot file alone — the one file a reader that
-/// predates the changes file reads.
-fn flush_on_stop(st: &AppState) {
-    persist_cost(st);
-    renew_index(st);
-    // A file that cannot be read now leaves the rows past the horizon to the next sweep.
-    let retain_since = horizon(&st.cfg, st.config_file.as_deref(), st.env)
-        .map_or(i64::MIN, |cfg| {
-            cfg.retention(hatel_core::now_epoch()).cutoff
-        });
-    if let Ok(costs) = &mut *lock(&st.costs) {
-        let checkpoint = costs.snapshot.checkpoint(retain_since);
-        note_failed_write(&st.failed_writes.cost, "cost snapshot", checkpoint);
-    }
-}
-
 /// Renew the session-index attribution of every session this receiver has heard from long enough
 /// after it was last written down (`SessionIndexCache::due_renewal`). Run on the flush, a renewal
 /// lands within one flush of the activity that made it due, so a restart cannot forget that
@@ -1578,7 +1562,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sweep_or_a_stop_deletes_nothing_the_file_now_keeps_or_cannot_say() {
+    fn a_sweep_deletes_nothing_the_file_now_keeps_or_cannot_say() {
         let dir = tempfile::tempdir().unwrap();
         let long_ago = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24 * 100);
         cost::Snapshot::load(dir.path())
@@ -1601,7 +1585,6 @@ mod tests {
         );
         std::fs::write(&config, "[storage\n").unwrap();
         sweep(&st);
-        flush_on_stop(&st);
         assert_eq!(
             cost::read_snapshot(dir.path()).unwrap().len(),
             1,
@@ -1613,34 +1596,6 @@ mod tests {
             cost::read_snapshot(dir.path()).unwrap().is_empty(),
             "the running 90 days apply once the file keeps no longer"
         );
-    }
-
-    #[test]
-    fn a_stopped_receiver_leaves_every_row_in_the_snapshot_file() {
-        use crate::claude::decode::MetricPoint;
-
-        let dir = tempfile::tempdir().unwrap();
-        let st = test_state(dir.path());
-        lock(&st.acc).update_metrics(
-            vec![MetricPoint {
-                project: None,
-                name: "token.usage".into(),
-                value: 7.0,
-                session_id: "S1".into(),
-                series: vec![],
-                delta: true,
-            }],
-            jiff::Timestamp::now(),
-        );
-        flush_on_stop(&st);
-        assert!(!dir.path().join("cost_changes.jsonl").exists());
-        let snapshot = std::fs::read_to_string(dir.path().join("cost_snapshot.jsonl")).unwrap();
-        let rows: Vec<CostRow> = snapshot
-            .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
-            .collect();
-        assert_eq!(rows.len(), 1);
-        assert_eq!((rows[0].session_id.as_str(), rows[0].tokens), ("S1", 7));
     }
 
     #[test]
@@ -1681,7 +1636,7 @@ mod tests {
         let health = identity(State(st.clone())).await.0;
         assert!(health.cost_error.is_some());
         sweep(&st);
-        flush_on_stop(&st);
+        persist_cost(&st);
         assert_eq!(std::fs::read_to_string(path).unwrap(), original);
         assert!(!dir.path().join("cost_changes.jsonl").exists());
         assert!(lock(&st.costs).is_err());

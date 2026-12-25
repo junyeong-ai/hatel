@@ -594,8 +594,7 @@ pub fn wired_hook_commands(files: &[ScopeFile]) -> Vec<String> {
 #[derive(Debug)]
 pub enum HookBuild {
     Version(String),
-    /// It ran cleanly and named no version — every build before `--version` existed answers this
-    /// way.
+    /// It ran cleanly and named no version, as a wrapper that drops its arguments does.
     Unreported,
     /// No usable answer: it could not be started here, exited with a failure, or did not answer in
     /// time. Claude Code runs a hook through a shell, which starts what this cannot, and a hook
@@ -612,7 +611,7 @@ const HOOK_ANSWER_BYTES: u64 = 256;
 /// binary never reports anything, and a hook answering `--version` does no work at all.
 const HOOK_PROBE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Ask the hook wired at `command` which build it is. Stdin is closed so a build that predates
+/// Ask the hook wired at `command` which build it is. Stdin is closed so a hook that never sees
 /// `--version` reads an empty event and records nothing instead of waiting for one.
 pub fn wired_hook_build(command: &str) -> HookBuild {
     probe_hook_build(command, HOOK_PROBE_DEADLINE)
@@ -737,8 +736,8 @@ fn entry_is_async(entry: &Value) -> bool {
 }
 
 /// Whether one entry is the wiring this version writes — the command and the `async` flag both.
-/// An entry of ours that differs in either is stale (the binary moved, or it predates asynchronous
-/// wiring) and is replaced rather than left in place.
+/// An entry of ours that differs in either (the binary moved, or the entry blocks the session) is
+/// replaced rather than left in place.
 fn entry_is_current(entry: &Value, command: &str) -> bool {
     entry.get("command").and_then(|c| c.as_str()) == Some(command) && entry_is_async(entry)
 }
@@ -1768,10 +1767,9 @@ mod tests {
         assert!(wiring.iter().all(|(_, w)| *w == Wiring::Concurrent));
     }
 
-    /// Wiring written before `async` existed still collects everything, so coverage alone reports
-    /// it as healthy — the state every upgraded install is in until `init` runs again.
+    /// Wiring without `async` still collects everything, so coverage alone reports it as healthy.
     #[test]
-    fn wiring_that_predates_async_is_covered_but_blocking() {
+    fn wiring_without_async_is_covered_but_blocking() {
         let files = one_scope(json!({
             "hooks": { "SessionStart": [{ "hooks": [{ "type": "command", "command": CMD }] }] }
         }));

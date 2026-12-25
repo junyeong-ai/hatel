@@ -422,10 +422,9 @@ fn report_hooks(
         );
     }
 
-    // Collection is not the only thing at stake: a hook wired before asynchronous wiring existed
-    // still records everything, but Claude Code waits for it every time the event fires. Nothing
-    // else would say so — coverage is complete — so an upgraded install would keep paying that
-    // latency indefinitely. A cost, not a gap: it warns rather than failing.
+    // Collection is not the only thing at stake: a hook wired synchronously still
+    // records everything, but Claude Code waits for it every time the event fires, and nothing else
+    // would say so, since coverage is complete. A cost, not a gap: it warns rather than failing.
     let blocking = wiring
         .iter()
         .filter(|(_, w)| *w == cs::Wiring::Blocking)
@@ -497,8 +496,8 @@ fn hook_build_finding(cmd: &str, build: cs::HookBuild) -> (Status, String) {
         cs::HookBuild::Unreported => (
             Status::Warn,
             format!(
-                "wired hook `{cmd}` names no version (a build from before `--version`, or a wrapper \
-                 that drops its arguments) — its records can differ from the fields this hatel \
+                "wired hook `{cmd}` names no version, as a wrapper that drops its arguments \
+                 does — its records can differ from the fields this hatel \
                  ({ours}) lists; reinstall both from one release"
             ),
         ),
@@ -660,16 +659,16 @@ fn report_receiver(
                         ours.display()
                     ));
                 }
-                if let (Some(theirs), Some(store)) = (id.storage, &store)
-                    && theirs != *store
+                if let Some(store) = &store
+                    && id.storage != *store
                 {
                     sec.warn(Check::ReceiverStore, format!(
                         "receiver at {authority} writes {} with {}, but this process reads {} \
                          with {} — the receiver reads config.toml when it starts, so restart it \
                          after an edit (`hatel service --restart`), and a storage or \
                          {DEFAULT_STATE_VAR} variable set for only one of them splits them too",
-                        describe(&theirs),
-                        retention(&theirs),
+                        describe(&id.storage),
+                        retention(&id.storage),
                         describe(store),
                         retention(store)
                     ));
@@ -679,9 +678,7 @@ fn report_receiver(
                 }
             }
             receiver::Probe::Foreign => sec.note(Check::ReceiverReachable, format!(
-                "something answers at {authority} but not as a hatel receiver — a build from \
-                 before {}, or another collector",
-                receiver::IDENTITY_SINCE
+                "something answers at {authority} but not as a hatel receiver"
             )),
             receiver::Probe::Unreachable(e) if authority.starts_with("[::1]:") => sec.warn(Check::ReceiverReachable, format!(
                 "nothing listens at {authority} ({e}) — the receiver binds 127.0.0.1, so point the \
@@ -1718,13 +1715,13 @@ mod tests {
             .collect()
         };
         let cfg = Config::from_settings(&Settings::default()).0;
-        let identity = |version: &str, store: Option<receiver::Store>| {
+        let identity = |version: &str, store: receiver::Store| {
             serde_json::to_string(&receiver::Identity {
                 config: Settings::path(),
                 service: "hatel".to_string(),
                 storage: store,
                 version: version.to_string(),
-                capabilities: None,
+                capabilities: receiver::Capabilities::default(),
                 cost_error: None,
                 storage_error: None,
                 forwarding: None,
@@ -1736,7 +1733,7 @@ mod tests {
         let unread_config = Err(hatel_core::Error::Io("config.toml does not parse".into()));
 
         let same = report_receiver(
-            &answering(identity(ours, Some(store.clone()))),
+            &answering(identity(ours, store.clone())),
             &Ok(Settings::default()),
             &cfg,
         )
@@ -1745,16 +1742,12 @@ mod tests {
         assert_eq!(same.findings[0].status, Status::Ok);
 
         let older = report_receiver(
-            &answering(identity("0.0.1", None)),
+            &answering(identity("0.0.1", store.clone())),
             &Ok(Settings::default()),
             &cfg,
         )
         .unwrap();
-        assert_eq!(
-            older.findings.len(),
-            1,
-            "a build that reports no store is judged by build"
-        );
+        assert_eq!(older.findings.len(), 1);
         assert_eq!(older.findings[0].status, Status::Warn);
         assert!(
             older.findings[0]
@@ -1777,7 +1770,7 @@ mod tests {
             },
         ] {
             let split = report_receiver(
-                &answering(identity(ours, Some(theirs.clone()))),
+                &answering(identity(ours, theirs.clone())),
                 &Ok(Settings::default()),
                 &cfg,
             )
@@ -1789,12 +1782,8 @@ mod tests {
                     .message
                     .contains("restart it after an edit")
             );
-            let unread = report_receiver(
-                &answering(identity(ours, Some(theirs))),
-                &unread_config,
-                &cfg,
-            )
-            .unwrap();
+            let unread =
+                report_receiver(&answering(identity(ours, theirs)), &unread_config, &cfg).unwrap();
             assert_eq!(
                 unread.findings.len(),
                 1,
@@ -1803,13 +1792,13 @@ mod tests {
         }
 
         let other_file = serde_json::to_string(&receiver::Identity {
-            capabilities: None,
+            capabilities: receiver::Capabilities::default(),
             cost_error: None,
             storage_error: None,
             forwarding: None,
             config: Some("/elsewhere/config.toml".into()),
             service: "hatel".to_string(),
-            storage: Some(store.clone()),
+            storage: store.clone(),
             version: ours.to_string(),
         })
         .unwrap();

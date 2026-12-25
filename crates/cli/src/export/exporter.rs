@@ -770,23 +770,23 @@ mod tests {
         );
     }
 
-    // Force the mtime forward so the test doesn't depend on filesystem timestamp granularity.
-    fn filetime_bump(path: &std::path::Path) {
-        use std::time::{Duration, SystemTime};
-        let future = SystemTime::now() + Duration::from_secs(10);
-        // set_modified is stable via File::set_modified.
-        let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
-        f.set_modified(future).unwrap();
+    /// Record the start of `session` in the project labelled `label`, or in none.
+    fn started(state_dir: &std::path::Path, session: &str, label: Option<&str>) {
+        let project = label.map(|label| hatel_core::ProjectRef {
+            key: format!("/k/{label}"),
+            label: label.to_string(),
+        });
+        hatel_core::SessionIndex::new(state_dir.to_path_buf()).record(
+            session,
+            project.as_ref(),
+            u64::MAX,
+        );
     }
 
     #[test]
     fn batch_projects_resolves_known_and_fails_closed_on_unknown() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("session_index.jsonl"),
-            "{\"session_id\":\"S1\",\"project_key\":\"/k/alpha\",\"project_label\":\"alpha\"}\n",
-        )
-        .unwrap();
+        started(dir.path(), "S1", Some("alpha"));
         let mut worker = Worker::new(
             vec![],
             dir.path().to_path_buf(),
@@ -835,12 +835,8 @@ mod tests {
         // them rejects the whole batch (fail closed), so a disallowed session can never ride along
         // with an allowed one.
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("session_index.jsonl"),
-            "{\"session_id\":\"S1\",\"project_key\":\"/k/alpha\",\"project_label\":\"alpha\"}\n\
-             {\"session_id\":\"S2\",\"project_key\":\"/k/beta\",\"project_label\":\"beta\"}\n",
-        )
-        .unwrap();
+        started(dir.path(), "S1", Some("alpha"));
+        started(dir.path(), "S2", Some("beta"));
         let mut worker = Worker::new(
             vec![],
             dir.path().to_path_buf(),
@@ -899,11 +895,7 @@ mod tests {
         // project is already answered, so parking it would hold a slot for the full timeout to
         // arrive at the same fail-closed end.
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("session_index.jsonl"),
-            "{\"session_id\":\"S1\",\"project_key\":\"\",\"project_label\":\"\"}\n",
-        )
-        .unwrap();
+        started(dir.path(), "S1", None);
         let mut worker = Worker::new(
             vec![],
             dir.path().to_path_buf(),
@@ -1007,11 +999,7 @@ mod tests {
         };
         let qb = Arc::new(AtomicUsize::new(0));
         let mut worker = Worker::new(vec![target], dir.path().to_path_buf(), qb.clone());
-        std::fs::write(
-            dir.path().join("session_index.jsonl"),
-            "{\"session_id\":\"S1\",\"project_key\":\"\",\"project_label\":\"\"}\n",
-        )
-        .unwrap();
+        started(dir.path(), "S1", None);
 
         let body = metrics_body("S1");
         qb.fetch_add(body.len(), Ordering::Relaxed);
@@ -1065,13 +1053,7 @@ mod tests {
         );
 
         // The SessionStart hook lands; the next batch triggers the parked retry.
-        let path = dir.path().join("session_index.jsonl");
-        std::fs::write(
-            &path,
-            "{\"session_id\":\"S1\",\"project_key\":\"/k/alpha\",\"project_label\":\"alpha\"}\n",
-        )
-        .unwrap();
-        filetime_bump(&path);
+        started(dir.path(), "S1", Some("alpha"));
         let second = metrics_body("S1");
         qb.fetch_add(second.len(), Ordering::Relaxed);
         worker.handle(outbound(second)).await;
@@ -1122,11 +1104,7 @@ mod tests {
 
         // An UNRELATED session (OTHER) reaches the index first. Its batch forwards, but the
         // parked RACER body must STAY parked — an unrelated append must not burn its chance.
-        let path = dir.path().join("session_index.jsonl");
-        let other =
-            "{\"session_id\":\"OTHER\",\"project_key\":\"/k/beta\",\"project_label\":\"beta\"}\n";
-        std::fs::write(&path, other).unwrap();
-        filetime_bump(&path);
+        started(dir.path(), "OTHER", Some("beta"));
         worker.handle(reserve(metrics_body("OTHER"))).await;
         assert_eq!(received.lock().unwrap().len(), 1, "OTHER forwarded");
         assert_eq!(
@@ -1137,15 +1115,7 @@ mod tests {
         assert_eq!(worker.tallies.unresolved.count(), 0, "nothing dropped");
 
         // RACER's own append lands — the next batch flushes the parked body.
-        std::fs::write(
-            &path,
-            format!(
-                "{other}{}",
-                "{\"session_id\":\"RACER\",\"project_key\":\"/k/alpha\",\"project_label\":\"alpha\"}\n"
-            ),
-        )
-        .unwrap();
-        filetime_bump(&path);
+        started(dir.path(), "RACER", Some("alpha"));
         worker.handle(reserve(metrics_body("OTHER"))).await;
         assert!(worker.deferred.is_empty(), "RACER disposed");
         assert_eq!(
@@ -1291,11 +1261,7 @@ mod tests {
         use tokio::sync::oneshot;
 
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("session_index.jsonl"),
-            "{\"session_id\":\"S1\",\"project_key\":\"/k/alpha\",\"project_label\":\"alpha\"}\n",
-        )
-        .unwrap();
+        started(dir.path(), "S1", Some("alpha"));
 
         // Stub downstream: hand the first received body back through a channel.
         let (tx, rx) = oneshot::channel::<Vec<u8>>();
@@ -1416,11 +1382,7 @@ mod tests {
         let (traced, traced_received, traced_server) = stub_collector().await;
         let (untraced, untraced_received, untraced_server) = stub_collector().await;
         let home = tempfile::tempdir().unwrap();
-        std::fs::write(
-            home.path().join("session_index.jsonl"),
-            "{\"session_id\":\"S1\",\"project_key\":\"/k/alpha\",\"project_label\":\"alpha\"}\n",
-        )
-        .unwrap();
+        started(home.path(), "S1", Some("alpha"));
         let path = home.path().join("config.toml");
         std::fs::write(
             &path,

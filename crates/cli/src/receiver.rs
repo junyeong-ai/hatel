@@ -16,9 +16,6 @@ use hatel_core::{Config, Settings};
 use serde::{Deserialize, Serialize};
 
 pub const IDENTITY_PATH: &str = "/healthz";
-/// The first build that answers on the identity route; an older one answers 404, like any
-/// server that is not a receiver.
-pub const IDENTITY_SINCE: &str = "0.18.0";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 /// The whole exchange after connecting — a server that trickles bytes is cut off here, not
 /// granted this much per read.
@@ -28,24 +25,21 @@ const MAX_ANSWER_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Identity {
-    /// The configuration file the receiver resolved when it started. Absent from builds before
-    /// 0.19.0, and where the platform has no configuration directory.
+    /// The configuration file the receiver resolved when it started. Absent where the platform has
+    /// no configuration directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config: Option<PathBuf>,
     pub service: String,
-    /// The store the receiver writes, as it resolved its configuration when it started. Absent
-    /// from builds before 0.19.0.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub storage: Option<Store>,
+    /// The store the receiver writes, as it resolved its configuration when it started.
+    pub storage: Store,
     pub version: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub capabilities: Option<Capabilities>,
+    pub capabilities: Capabilities,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub storage_error: Option<String>,
     /// What native forwarding has done since the receiver started. Absent where no destination
-    /// takes native signals, and from builds that predate the report.
+    /// takes native signals.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forwarding: Option<Forwarding>,
 }
@@ -71,7 +65,7 @@ pub struct ForwardingDestination {
     pub last_failure: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Capabilities {
     pub local_decode_protocol: String,
     pub local_metric_types: Vec<String>,
@@ -108,14 +102,14 @@ impl Identity {
         Self {
             config: Settings::path(),
             service: "hatel".to_string(),
-            storage: Some(Store::of(cfg)),
+            storage: Store::of(cfg),
             version: env!("CARGO_PKG_VERSION").to_string(),
             cost_error: None,
             storage_error: hatel_core::sink::write_readiness(&cfg.database())
                 .err()
                 .map(|e| e.to_string()),
             forwarding: None,
-            capabilities: Some(Capabilities {
+            capabilities: Capabilities {
                 local_decode_protocol: "http/json".into(),
                 local_metric_types: vec!["sum".into(), "gauge".into()],
                 forward_signals: hatel_core::OtlpSignal::ALL
@@ -123,7 +117,7 @@ impl Identity {
                     .map(|signal| signal.as_str().to_string())
                     .collect(),
                 durable_local_records: true,
-            }),
+            },
         }
     }
 }
@@ -133,8 +127,7 @@ impl Identity {
 pub enum Probe {
     /// A hatel receiver, and what it says about itself.
     Receiver(Box<Identity>),
-    /// Something accepted the connection but did not identify as a hatel receiver — a build
-    /// from before the identity route, or another collector.
+    /// Something accepted the connection but did not identify as a hatel receiver.
     Foreign,
     /// No connection, and why.
     Unreachable(String),
@@ -235,7 +228,22 @@ mod tests {
 
     #[test]
     fn a_receiver_answers_its_build() {
-        let body = r#"{"service":"hatel","version":"9.9.9"}"#;
+        let identity = Identity {
+            config: None,
+            service: "hatel".to_string(),
+            storage: Store {
+                codex_home: None,
+                kind_retention_days: BTreeMap::new(),
+                retention_days: 90,
+                state_dir: "/state".into(),
+            },
+            version: "9.9.9".to_string(),
+            capabilities: Capabilities::default(),
+            cost_error: None,
+            storage_error: None,
+            forwarding: None,
+        };
+        let body = serde_json::to_string(&identity).unwrap();
         let authority = server(Box::leak(
             format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
@@ -243,20 +251,7 @@ mod tests {
             )
             .into_boxed_str(),
         ));
-        assert_eq!(
-            probe(&authority),
-            Probe::Receiver(Box::new(Identity {
-                config: None,
-                service: "hatel".to_string(),
-                storage: None,
-                version: "9.9.9".to_string(),
-                capabilities: None,
-                cost_error: None,
-                storage_error: None,
-                forwarding: None,
-            })),
-            "a build from before the store was reported still identifies"
-        );
+        assert_eq!(probe(&authority), Probe::Receiver(Box::new(identity)));
     }
 
     #[test]
