@@ -89,10 +89,10 @@ counted but unread. When meaning changes, raise `version`.
 
 ## Configure and diagnose
 
-- `hatel doctor --local --json` names the configuration file and store in use; `hatel doctor --json`
-  adds the Claude Code wiring. A nonzero full diagnosis means the wiring is incomplete, not that
-  local recording is broken. A script matches a finding by its `code` and `status`, never by its
-  message, which is reworded.
+- `hatel doctor --local --json` names the configuration file and, as `database`, the ledger in use;
+  `hatel doctor --json` adds the Claude Code wiring. A nonzero full diagnosis means the wiring is
+  incomplete, not that local recording is broken. A script matches a finding by its `code` and
+  `status`, never by its message, which is reworded.
 - Put shared settings in `config.toml`. An environment variable reaches one process and splits
   writers from readers.
 - A running receiver keeps the build and configuration it started with: after a configuration change
