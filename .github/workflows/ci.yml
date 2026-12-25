@@ -19,7 +19,7 @@ env:
   CARGO_NET_RETRY: "10"
   RUSTUP_MAX_RETRIES: "10"
   RUST_BACKTRACE: "1"
-  RUSTFLAGS: -D warnings
+  CARGO_BUILD_WARNINGS: deny
 
 jobs:
   msrv:
@@ -30,10 +30,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Read the minimum supported Rust
+        id: msrv
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["rust-version"])')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Install minimum supported Rust
         uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
-          toolchain: "1.100.1"
+          toolchain: ${{ steps.msrv.outputs.version }}
           cache: false
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -65,4 +71,4 @@ jobs:
       # Platform-specific code (service units, flock) lints only where it compiles, so clippy runs
       # on every OS the release gate checks.
       - name: Run clippy
-        run: cargo clippy --all-targets --all-features --workspace --locked -- -D warnings
+        run: cargo clippy --all-targets --all-features --workspace --locked

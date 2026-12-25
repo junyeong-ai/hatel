@@ -9,8 +9,8 @@ holds what is decided before that code is open.
 CI denies warnings, so run its gates the same way:
 
 ```sh
-RUSTFLAGS="-D warnings" cargo test --workspace --locked
-RUSTFLAGS="-D warnings" cargo clippy --all-targets --all-features --workspace --locked -- -D warnings
+CARGO_BUILD_WARNINGS=deny cargo test --workspace --locked
+CARGO_BUILD_WARNINGS=deny cargo clippy --all-targets --all-features --workspace --locked
 cargo fmt --all --check
 cargo audit   # after a dependency update; no CI job runs it
 ```
