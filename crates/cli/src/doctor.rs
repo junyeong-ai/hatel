@@ -860,7 +860,7 @@ fn report_codex(cfg: &Config, local: bool) -> Option<Section> {
             .or_else(|| Some(cs::home_dir()?.join(".codex")))
             .filter(|home| !local && home.join("sessions").is_dir())?;
         sec.note(Check::CodexSessions, format!(
-            "sessions in {} are not recorded; to record their tokens and tool calls, add this to \
+            "sessions in {} are not recorded; to record their tokens, tool calls and skills, add this to \
              {} and run `hatel service --restart`:\n    [codex]\n    home = {:?}",
             home.display(),
             Settings::path()?.display(),

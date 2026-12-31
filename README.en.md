@@ -74,6 +74,7 @@ The receiver reads the session files Codex already writes, starting with the pas
 | Conversation tokens by model | `hatel report --kind claude.response --group-by model` |
 | Codex tokens by repository | `hatel report --kind codex.response --group-by project` |
 | Failed Codex tool calls | `hatel report --kind codex.tool --filter ok=0` |
+| Skills Codex used | `hatel report --kind codex.skill` |
 | Successful skill calls | `hatel report --kind tool --filter tool_name=Skill --filter ok=1 --group-by skill` |
 | Instruction files loaded into context | `hatel report --kind memory --group-by file_path` |
 | Kinds and fields you can query | `hatel kinds` |
@@ -170,6 +171,7 @@ flowchart LR
 |---|---|
 | `codex.response` | Tokens of every response, subagents, reviews and automatic approval reviews included. `input_tokens` includes the cached part, unlike in `claude.response`. Codex writes no cost, so there is none |
 | `codex.tool` | Duration and outcome of each call that ran. A command that exits nonzero is a failure, and a tool Codex gives no outcome shows `—` |
+| `codex.skill` | One count for each skill a turn loaded. Reading a `SKILL.md` to edit or review it is included, and a skill without a record may still have been used |
 
 A session run outside a Git repository has an empty project. One run in a worktree since removed goes to the repository that contained it.
 

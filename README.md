@@ -74,6 +74,7 @@ home = "/Users/me/.codex"
 | 모델별 대화 토큰 | `hatel report --kind claude.response --group-by model` |
 | 저장소별 Codex 토큰 | `hatel report --kind codex.response --group-by project` |
 | 실패한 Codex 도구 호출 | `hatel report --kind codex.tool --filter ok=0` |
+| Codex가 쓴 스킬 | `hatel report --kind codex.skill` |
 | 성공한 스킬 호출 | `hatel report --kind tool --filter tool_name=Skill --filter ok=1 --group-by skill` |
 | 컨텍스트에 로드된 지침 파일 | `hatel report --kind memory --group-by file_path` |
 | 조회할 수 있는 Kind와 필드 | `hatel kinds` |
@@ -170,6 +171,7 @@ flowchart LR
 |---|---|
 | `codex.response` | 서브에이전트, 리뷰, 자동 승인 심사를 포함한 모든 응답의 토큰입니다. `claude.response`와 달리 `input_tokens`에 캐시된 부분이 들어 있습니다. Codex가 비용을 적지 않으므로 비용은 없습니다 |
 | `codex.tool` | 실행된 호출마다 소요 시간과 결과를 담습니다. 0이 아닌 코드로 끝난 명령은 실패이고, Codex가 결과를 적지 않는 도구는 `—`로 표시합니다 |
+| `codex.skill` | 턴이 불러온 스킬마다 한 번 셉니다. 스킬을 고치거나 리뷰하려고 `SKILL.md`를 읽은 것도 들어가며, 기록이 없다고 그 스킬을 쓰지 않은 것은 아닙니다 |
 
 Git 저장소 밖에서 실행한 세션은 프로젝트가 비어 있습니다. 지금은 지워진 worktree에서 실행한 세션은 그 worktree가 들어 있던 저장소로 기록합니다.
 

@@ -177,6 +177,18 @@ group_key = "tool_name"
 identity = "tool_use_id"
 measures = ["duration_ms", "ok"]
 
+# `agent_id` is as in `codex.response`. Codex calls a use explicit when the prompt names the skill and
+# implicit when a command reads its `SKILL.md`, the test its own usage events apply.
+[[kind]]
+name = "codex.skill"
+description = """\
+  One record per skill a Codex turn loaded, however often it loaded it. `invocation` is `explicit` \
+  when the prompt named the skill and `implicit` when a command read its `SKILL.md`, reading it to \
+  edit or review it included. A read Codex could not parse out of a command is missing, so a \
+  skill without a record may still have been used."""
+fields = { session_id = { type = "string", required = true }, skill = { type = "string", required = true }, invocation = { type = "string" }, project = { type = "string" }, agent_id = { type = "string" } }
+group_key = "skill"
+
 # Native-OTel cost/tokens are a snapshot, not a hook event — they live in a
 # rewritten snapshot file (see cost.rs), not as a Kind in the ledger.
 

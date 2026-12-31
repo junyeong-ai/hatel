@@ -1,10 +1,10 @@
-//! Codex's session files, recorded as `codex.response` and `codex.tool`.
+//! Codex's session files, recorded as `codex.response`, `codex.tool` and `codex.skill`.
 //!
 //! Codex writes every thread to a JSON Lines file of its own under its home: a session's main
 //! conversation, and each subagent's and review's. A file only grows, and one left idle for a week
 //! is compressed. The receiver reads what the files gained since it last looked, so nothing is
 //! wired into Codex, and what ran while no receiver did is recorded by the next one. Every record
-//! is keyed by the id Codex gave the response or the call, so reading a line again adds nothing.
+//! is keyed by the ids Codex gave what it records, so reading a line again adds nothing.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -31,6 +31,8 @@ use crate::throttle::Throttle;
 
 const RESPONSE: &str = "codex.response";
 const TOOL: &str = "codex.tool";
+const SKILL: &str = "codex.skill";
+const KINDS: [&str; 3] = [RESPONSE, TOOL, SKILL];
 const SOURCE: &str = "codex.session";
 /// How often the session files are looked at.
 const SCAN_INTERVAL: Duration = Duration::from_secs(60);
@@ -70,11 +72,13 @@ fn is_zstd(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "zst")
 }
 
-/// Every file changed before `through` under `home` has been read to its end.
+/// Every file changed before `through` under `home` has been read to its end for the records of
+/// `kinds`. A build that records other Kinds reads the files from their start again.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReadThrough {
     home: PathBuf,
+    kinds: Vec<String>,
     through: SystemTime,
 }
 
@@ -83,7 +87,7 @@ impl ReadThrough {
         let text = std::fs::read(cfg.state_dir.join(READ_THROUGH)).ok()?;
         serde_json::from_slice::<Self>(&text)
             .ok()
-            .filter(|read| read.home == home)
+            .filter(|read| read.home == home && read.kinds == KINDS)
             .map(|read| read.through)
     }
 
@@ -97,10 +101,12 @@ impl ReadThrough {
 
 /// When a session file last changed to hold nothing the ledger still keeps.
 fn oldest_kept(retention: &Retention) -> SystemTime {
-    let cutoff = retention
-        .cutoff_for(RESPONSE)
-        .min(retention.cutoff_for(TOOL));
-    SystemTime::UNIX_EPOCH + Duration::from_secs(cutoff.try_into().unwrap_or(0))
+    let cutoff = KINDS
+        .map(|kind| retention.cutoff_for(kind))
+        .into_iter()
+        .min();
+    let seconds = cutoff.and_then(|cutoff| cutoff.try_into().ok());
+    SystemTime::UNIX_EPOCH + Duration::from_secs(seconds.unwrap_or(0))
 }
 
 /// What a receiver has read of the sessions under a Codex home.
@@ -222,6 +228,7 @@ impl Sessions {
         self.read_through = Some(started);
         let read = ReadThrough {
             home: self.home.clone(),
+            kinds: KINDS.map(String::from).into(),
             through: started,
         };
         read.save(&self.cfg)
@@ -258,13 +265,10 @@ impl Sessions {
         };
         let mut batch: Vec<Envelope> = Vec::new();
         let offset = jsonl::complete_lines(path, reader, start, |line, _| {
-            match entry(line, &mut thread, &self.registry) {
-                Ok(Some(env))
-                    if hatel_core::ts_epoch(&env.ts) >= Some(retention.cutoff_for(&env.kind)) =>
-                {
-                    batch.push(env);
-                }
-                Ok(_) => {}
+            match entries(line, &mut thread, &self.registry) {
+                Ok(records) => batch.extend(records.into_iter().filter(|env| {
+                    hatel_core::ts_epoch(&env.ts) >= Some(retention.cutoff_for(&env.kind))
+                })),
                 Err(e) => {
                     let path = path.display();
                     self.unreadable = Some(format!("{path}: a record this build cannot read: {e}"));
@@ -346,7 +350,7 @@ impl From<SessionMeta> for Thread {
 }
 
 impl Thread {
-    /// The fields both Kinds name a thread by.
+    /// The fields every Kind names a thread by.
     fn fields(&self) -> Payload {
         let label = self.project.as_ref().map_or("", |p| p.label.as_str());
         let mut fields = Payload::from([
@@ -366,7 +370,7 @@ impl Thread {
         turn: String,
         mut fields: Payload,
         registry: &Registry,
-    ) -> hatel_core::Result<Option<Envelope>> {
+    ) -> hatel_core::Result<Envelope> {
         fields.insert("response_id".into(), id.into());
         if let Some(branch) = &self.branch {
             fields.insert("branch".into(), branch.clone().into());
@@ -374,12 +378,8 @@ impl Thread {
         self.record(RESPONSE, occurred, &[id], turn, fields, registry)
     }
 
-    /// The record of an item that is a tool call which ran.
-    fn tool(
-        &self,
-        completed: Completed,
-        registry: &Registry,
-    ) -> hatel_core::Result<Option<Envelope>> {
+    /// The records of an item that is a tool call which ran: the call, and each skill it loaded.
+    fn call(&self, completed: Completed, registry: &Registry) -> hatel_core::Result<Vec<Envelope>> {
         let Completed { item, .. } = &completed;
         let name = match (item.name.as_str(), &item.server, &item.tool) {
             ("McpToolCall", Some(server), Some(tool)) => Some(format!("mcp__{server}__{tool}")),
@@ -393,10 +393,10 @@ impl Thread {
         };
         let status = item.status.as_deref();
         let (Some(name), true) = (name, completed.thread_id == self.id) else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         if status == Some("declined") {
-            return Ok(None);
+            return Ok(Vec::new());
         }
         let mut fields = self.fields();
         fields.insert("tool_name".into(), name.into());
@@ -409,16 +409,33 @@ impl Thread {
             _ => None,
         };
         let occurred = jiff::Timestamp::from_millisecond(completed.completed_at_ms)
-            .map_err(|e| hatel_core::Error::InvalidPayload(e.to_string()))?;
+            .map_err(|e| hatel_core::Error::InvalidPayload(e.to_string()))?
+            .to_string();
         let id = [self.id.as_str(), item.id.as_str()];
-        self.record(
-            TOOL,
-            occurred.to_string(),
-            &id,
-            completed.turn_id.clone(),
-            fields,
-            registry,
-        )
+        let turn = &completed.turn_id;
+        let mut records =
+            vec![self.record(TOOL, occurred.clone(), &id, turn.clone(), fields, registry)?];
+        for skill in item.skills_read() {
+            records.push(self.skill(occurred.clone(), turn, &skill, "implicit", registry)?);
+        }
+        Ok(records)
+    }
+
+    /// The record of a turn loading `skill`. It is keyed by the turn, so loading one again in the
+    /// turn adds nothing, and neither does a forked thread's copy of the turn.
+    fn skill(
+        &self,
+        occurred: String,
+        turn: &str,
+        skill: &str,
+        invocation: &str,
+        registry: &Registry,
+    ) -> hatel_core::Result<Envelope> {
+        let mut fields = self.fields();
+        fields.insert("skill".into(), skill.into());
+        fields.insert("invocation".into(), invocation.into());
+        let id = [turn, skill];
+        self.record(SKILL, occurred, &id, turn.into(), fields, registry)
     }
 
     fn record(
@@ -429,7 +446,7 @@ impl Thread {
         turn: String,
         fields: Payload,
         registry: &Registry,
-    ) -> hatel_core::Result<Option<Envelope>> {
+    ) -> hatel_core::Result<Envelope> {
         if hatel_core::ts_epoch(&occurred).is_none() {
             let error = format!("{occurred:?} is not a time");
             return Err(hatel_core::Error::InvalidPayload(error));
@@ -440,7 +457,7 @@ impl Thread {
         env.metadata.correlation_id = Some(turn);
         env.metadata.record_id = Some(source_record_id(kind, id));
         env.metadata.project = self.project.clone();
-        Ok(Some(env))
+        Ok(env)
     }
 }
 
@@ -459,20 +476,25 @@ fn agent(source: &Value) -> Option<String> {
     Some(role.unwrap_or(how).to_string())
 }
 
-/// The record `line` is, or `None` for a line that is none: `thread` is set from the line that opens
-/// the file. A forked thread's file repeats the calls of the thread it came from, which that
-/// thread's own file records.
-fn entry(
+/// The skill whose instructions `path` holds, by the directory it names.
+fn skill_at(path: &Path) -> Option<String> {
+    let directory = path.parent().filter(|_| path.ends_with("SKILL.md"))?;
+    Some(directory.file_name()?.to_str()?.to_string())
+}
+
+/// The records `line` holds: `thread` is set from the line that opens the file. A forked thread's
+/// file repeats the calls of the thread it came from, which that thread's own file records.
+fn entries(
     line: &[u8],
     thread: &mut Option<Thread>,
     registry: &Registry,
-) -> Result<Option<Envelope>, String> {
+) -> Result<Vec<Envelope>, String> {
     fn parse<T: DeserializeOwned>(line: &[u8]) -> Result<T, String> {
         serde_json::from_slice(line).map_err(|e| e.to_string())
     }
     let head: Head = match serde_json::from_slice(line) {
         // What Codex was writing when it was killed: no build can read it.
-        Err(e) if !e.is_data() => return Ok(None),
+        Err(e) if !e.is_data() => return Ok(Vec::new()),
         head => head.map_err(|e| e.to_string())?,
     };
     let kind = (head.name.as_str(), head.payload.name.as_deref());
@@ -480,7 +502,7 @@ fn entry(
         if thread.is_none() {
             *thread = Some(parse::<Line<SessionMeta>>(line)?.payload.into());
         }
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let thread = || thread.as_ref().ok_or("no session_meta precedes it");
     match kind {
@@ -488,7 +510,7 @@ fn entry(
             let Line { timestamp, payload } = parse::<Line<UsageRecord>>(line)?;
             let thread = thread()?;
             if payload.thread_id != thread.id {
-                return Ok(None);
+                return Ok(Vec::new());
             }
             let mut fields = thread.fields();
             fields.extend(payload.usage.fields());
@@ -498,18 +520,15 @@ fn entry(
             if let Some(agent) = &thread.agent {
                 fields.insert("agent".into(), agent.clone().into());
             }
-            thread.response(
-                timestamp,
-                &payload.response_id,
-                payload.turn_id,
-                fields,
-                registry,
-            )
+            let id = &payload.response_id;
+            thread
+                .response(timestamp, id, payload.turn_id, fields, registry)
+                .map(|record| vec![record])
         }
         ("event_msg", Some("raw_response_completed")) => {
             let Line { timestamp, payload } = parse::<Line<ReviewerResponse>>(line)?;
             let Some(usage) = payload.token_usage else {
-                return Ok(None);
+                return Ok(Vec::new());
             };
             let thread = thread()?;
             let mut fields = thread.fields();
@@ -517,14 +536,38 @@ fn entry(
             fields.insert("model".into(), payload.guardian.model.into());
             fields.insert("agent".into(), "guardian".into());
             let turn = payload.guardian.parent_turn_id;
-            thread.response(timestamp, &payload.response_id, turn, fields, registry)
+            thread
+                .response(timestamp, &payload.response_id, turn, fields, registry)
+                .map(|record| vec![record])
         }
         ("event_msg", Some("item_completed")) => {
             let Line { payload, .. } = parse::<Line<Completed>>(line)?;
-            let thread = thread()?;
-            thread.tool(payload, registry)
+            thread()?.call(payload, registry)
         }
-        _ => Ok(None),
+        ("response_item", Some("message")) => {
+            let Some(metadata) = parse::<Line<Message>>(line)?.payload.metadata else {
+                return Ok(Vec::new());
+            };
+            let kinds = metadata.content_item_kinds.unwrap_or_default();
+            if !kinds.iter().any(|kind| kind == SELECTED_SKILL) {
+                return Ok(Vec::new());
+            }
+            let turn = metadata.turn_id.ok_or("a selected skill names no turn")?;
+            let Line { timestamp, payload } = parse::<Line<Contents>>(line)?;
+            let thread = thread()?;
+            let selected = kinds.iter().zip(&payload.content);
+            selected
+                .filter(|(kind, _)| *kind == SELECTED_SKILL)
+                .map(|(_, content)| {
+                    let skill = content.selected_skill().ok_or_else(|| {
+                        let error = "a selected skill's instructions have an unknown form";
+                        hatel_core::Error::InvalidPayload(error.into())
+                    })?;
+                    thread.skill(timestamp.clone(), &turn, &skill, "explicit", registry)
+                })
+                .collect()
+        }
+        _ => Ok(Vec::new()),
     }
     .map_err(|e| e.to_string())
 }
@@ -632,6 +675,71 @@ struct Item {
     server: Option<String>,
     tool: Option<String>,
     status: Option<String>,
+    cwd: Option<String>,
+    #[serde(default)]
+    parsed_cmd: Vec<Parsed>,
+}
+
+impl Item {
+    /// The skills whose instructions the command read.
+    fn skills_read(&self) -> impl Iterator<Item = String> {
+        let cwd = self.cwd.as_deref().and_then(|cwd| {
+            let cwd = reqwest::Url::parse(cwd).ok()?;
+            cwd.to_file_path().ok()
+        });
+        let cwd = cwd.unwrap_or_default();
+        let read = self.parsed_cmd.iter().filter(|part| part.name == "read");
+        read.filter_map(move |part| skill_at(&cwd.join(part.path.as_ref()?)))
+    }
+}
+
+/// One part of a command as Codex parsed it, and the file a `read` part reads.
+#[derive(Deserialize)]
+struct Parsed {
+    #[serde(rename = "type")]
+    name: String,
+    path: Option<PathBuf>,
+}
+
+/// The classification Codex gives a message's part that holds the instructions of a skill the
+/// prompt named.
+const SELECTED_SKILL: &str = "skills.selected_skill_instructions";
+
+#[derive(Deserialize)]
+struct Message {
+    #[serde(rename = "internal_chat_message_metadata_passthrough")]
+    metadata: Option<MessageMetadata>,
+}
+
+#[derive(Deserialize)]
+struct MessageMetadata {
+    turn_id: Option<String>,
+    /// What each part of the message's content is, in its order.
+    content_item_kinds: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+struct Contents {
+    content: Vec<Content>,
+}
+
+#[derive(Deserialize)]
+struct Content {
+    #[serde(default)]
+    text: String,
+}
+
+impl Content {
+    /// The skill a part classified as [`SELECTED_SKILL`] holds. One that comes from no `SKILL.md`
+    /// is known by its declared name alone.
+    fn selected_skill(&self) -> Option<String> {
+        let (name, rest) = self
+            .text
+            .strip_prefix("<skill>\n<name>")?
+            .split_once("</name>\n<path>")?;
+        let (path, _) = rest.split_once("</path>")?;
+        Some(skill_at(Path::new(path)).unwrap_or_else(|| name.to_string()))
+    }
 }
 
 #[cfg(test)]
@@ -805,6 +913,58 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_turn_records_each_skill_it_loaded_once() {
+        let fixture = Fixture::new();
+        let cwd = reqwest::Url::from_directory_path(fixture.dir.path().join("skills/lint"));
+        let read = |thread: &str, status: &str, kind: &str, path: &str| {
+            completed(
+                thread,
+                json!({"type": "CommandExecution", "id": path, "status": status,
+                    "cwd": cwd.as_ref().unwrap().as_str(),
+                    "parsed_cmd": [{"type": kind, "path": path}]}),
+            )
+        };
+        let selected = |text: &str| {
+            line(
+                "response_item",
+                json!({"type": "message", "role": "user",
+                    "content": [{"type": "input_text", "text": "$release <skill>"},
+                        {"type": "input_text", "text": text}],
+                    "internal_chat_message_metadata_passthrough": {"turn_id": "turn",
+                        "content_item_kinds": ["user.text", SELECTED_SKILL]}}),
+            )
+        };
+        let release = "<skill>\n<name>release</name>\n<path>/r/release/SKILL.md</path>\nsecret";
+        let text = [
+            meta(fixture.dir.path(), json!("cli")),
+            read("parent", "completed", "read", "../inherited/SKILL.md"),
+            selected(release),
+            read("thread", "completed", "read", "../release/SKILL.md"),
+            read("thread", "failed", "read", "SKILL.md"),
+            read("thread", "completed", "read", "SKILL.md"),
+            read("thread", "declined", "read", "../refused/SKILL.md"),
+            read("thread", "completed", "search", "../searched/SKILL.md"),
+            read("thread", "completed", "read", "../release/notes.md"),
+        ];
+        std::fs::write(fixture.session_file("a.jsonl"), text.concat()).unwrap();
+        scan(&mut fixture.sessions());
+        let skill = |name: &str, invocation: &str| {
+            let fields = json!({"session_id": "session", "agent_id": "thread", "project": "",
+                "skill": name, "invocation": invocation});
+            (name.to_string(), fields)
+        };
+        assert_eq!(
+            fixture.stored(SKILL, "skill"),
+            [skill("lint", "implicit"), skill("release", "explicit")]
+        );
+
+        let reshaped = text.concat() + &selected("<skill name=\"release\">");
+        std::fs::write(fixture.session_file("a.jsonl"), reshaped).unwrap();
+        let (_running, stop) = std::sync::mpsc::channel();
+        assert!(fixture.sessions().scan(&stop).is_err());
+    }
+
     /// Codex appends to a file while it is read, compresses it later and moves an archived
     /// session's. None of that may lose a response or count one twice.
     #[test]
@@ -851,6 +1011,13 @@ mod tests {
         scan(&mut fixture.sessions());
         let coverage = || Coverage::of(&fixture.cfg, &fixture.home).unwrap();
         assert_eq!(coverage().unread, 0);
+
+        let state = fixture.cfg.state_dir.join(READ_THROUGH);
+        let fewer = std::fs::read_to_string(&state)
+            .unwrap()
+            .replace(SKILL, TOOL);
+        std::fs::write(&state, fewer).unwrap();
+        assert_eq!(coverage().unread, 1);
 
         let reshaped = usage("thread", "2").replace("response_id", "renamed");
         std::fs::write(&path, text + &reshaped + &usage("thread", "3")).unwrap();
