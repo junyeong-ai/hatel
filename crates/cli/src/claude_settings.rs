@@ -1857,7 +1857,7 @@ mod tests {
         // An upgrade that drops an event from the active set (e.g. `tool` → native OTel) must, on
         // the next wire, strip the now-stale wiring rather than leave the hook firing for nothing.
         let mut s = json!({});
-        wire(&mut s, CMD, &EVENTS); // previously: all 8 events wired
+        wire(&mut s, CMD, &EVENTS);
         assert!(s["hooks"].get("PostToolUse").is_some());
 
         // Now wire a shrunken active set (no PostToolUse).
