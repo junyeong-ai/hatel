@@ -161,10 +161,13 @@ enum Command {
         /// Remove this collector's wiring from the scope (leaves the native telemetry env).
         #[arg(long)]
         remove: bool,
+        /// Report what would change in the settings file without writing it.
+        #[arg(long, conflicts_with = "print")]
+        dry_run: bool,
         /// Insert hatel in front of an existing corporate OTLP endpoint: capture it as a
         /// `config.toml` export target and repoint Claude Code at the local receiver — so you keep
         /// the corporate collector and gain hatel. Operates on whichever scope sets the endpoint.
-        #[arg(long, conflicts_with_all = ["remove", "print"])]
+        #[arg(long, conflicts_with_all = ["remove", "print", "dry_run"])]
         insert: bool,
         /// The transform for the captured endpoint when `--insert`ing (default: enriched, so the
         /// corporate collector gains the project label too).
@@ -319,13 +322,14 @@ fn run() -> i32 {
             scope,
             print,
             remove,
+            dry_run,
             insert,
             mode,
         } => {
             if insert {
                 init::insert(mode)
             } else {
-                init::run(scope, print, remove)
+                init::run(scope, print, remove, dry_run)
             }
         }
         Command::Service {
