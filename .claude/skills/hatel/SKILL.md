@@ -96,9 +96,11 @@ counted but unread. When meaning changes, raise `version`.
 - Put shared settings in `config.toml`. An environment variable reaches one process and splits
   writers from readers.
 - A running receiver keeps the build and configuration it started with: after a configuration change
-  or an upgrade, run `hatel service --restart`. A running MCP server keeps its build: after an
-  upgrade, reconnect through `/mcp` → `hatel` → `Reconnect`; the conversation stays open. Do not
-  restart a live service only to test.
+  or an upgrade, run `hatel service --restart`. Do not restart a live service only to test. An MCP
+  server open across an upgrade answers with the installed build, but lists the tools and options
+  it started with until `/mcp` → `hatel` → `Reconnect`.
+- `hatel init --dry-run` shows what wiring would change. Where telemetry already goes to another
+  collector, `init` leaves the stream alone and `--insert` puts hatel in front of it.
 - Codex sessions are recorded once `config.toml` names the Codex home; `hatel doctor` prints the
   lines. Ask before adding them: the receiver then records past sessions inside the retention period
   too.

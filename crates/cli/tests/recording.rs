@@ -410,8 +410,18 @@ fn the_cost_section_follows_top_and_states_its_totals() {
 /// Drives `hatel mcp` over stdio and returns each tool call's result in order. Every response is
 /// read before stdin closes, so shutdown never cuts a call short.
 fn mcp_calls(home: &std::path::Path, calls: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    mcp_session(isolated(home), calls, || ())
+}
+
+/// The results of `calls` from the MCP server `command` runs, made once the session is open and
+/// `opened` has run.
+fn mcp_session(
+    mut command: Command,
+    calls: &[serde_json::Value],
+    opened: impl FnOnce(),
+) -> Vec<serde_json::Value> {
     use std::io::BufRead;
-    let mut child = isolated(home)
+    let mut child = command
         .arg("mcp")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -424,26 +434,78 @@ fn mcp_calls(home: &std::path::Path, calls: &[serde_json::Value]) -> Vec<serde_j
         serde_json::json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
         "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}}),
     );
+    let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut answer = || serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+    let _: serde_json::Value = answer();
+    opened();
     send(serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
     for (id, call) in calls.iter().enumerate() {
         send(
             serde_json::json!({"jsonrpc": "2.0", "id": id + 1, "method": "tools/call", "params": call}),
         );
     }
-    let mut responses: Vec<serde_json::Value> =
-        std::io::BufReader::new(child.stdout.take().unwrap())
-            .lines()
-            .take(calls.len() + 1)
-            .map(|line| serde_json::from_str(&line.unwrap()).unwrap())
-            .collect();
+    let mut responses: Vec<serde_json::Value> = calls.iter().map(|_| answer()).collect();
     drop(stdin);
     child.wait().unwrap();
     responses.sort_by_key(|response| response["id"].as_u64());
     responses
         .into_iter()
-        .skip(1)
         .map(|response| response["result"].clone())
         .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn an_mcp_server_open_across_an_upgrade_answers_with_the_installed_build() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("config.toml"),
+        format!("[storage]\nstate_dir = {:?}\n", home.path().join("state")),
+    )
+    .unwrap();
+    let installed = home.path().join("hatel");
+    let call = [serde_json::json!({"name": "emit", "arguments": {
+        "kind": "check", "payload": {"name": "lint", "outcome": "passed"}}})];
+    let session = |opened: &dyn Fn()| {
+        std::fs::copy(env!("CARGO_BIN_EXE_hatel"), &installed).unwrap();
+        let mut command = Command::new(&installed);
+        command.envs(
+            isolated(home.path())
+                .get_envs()
+                .filter_map(|(key, value)| Some((key.to_owned(), value?.to_owned()))),
+        );
+        mcp_session(command, &call, opened).remove(0)
+    };
+
+    let upgraded = session(&|| {
+        let staged = home.path().join("hatel.staged");
+        let build = env!("CARGO_BIN_EXE_hatel");
+        let script = format!(
+            "#!/bin/sh\n: > '{}/asked'\nexec '{build}' \"$@\"\n",
+            home.path().display()
+        );
+        std::fs::write(&staged, script).unwrap();
+        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(&staged, &installed).unwrap();
+    });
+    assert_eq!(upgraded["isError"], false, "{upgraded}");
+    assert!(
+        upgraded["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("record_id")
+    );
+    assert!(home.path().join("asked").exists());
+
+    let removed = session(&|| std::fs::remove_file(&installed).unwrap());
+    assert_eq!(removed["isError"], true, "{removed}");
+    assert!(
+        removed["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("the installed build did not answer")
+    );
 }
 
 #[test]

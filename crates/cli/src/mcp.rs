@@ -1,24 +1,30 @@
-//! `hatel mcp` — the machine-facing surface: the read paths (`report`, `kinds`, `doctor`,
-//! `deliveries`) and the writes (`emit`, `emit_batch`) as typed MCP tools over stdio, so an agent
-//! calls them in-protocol instead of shelling out and parsing stdout. Each tool returns exactly
-//! the JSON its CLI counterpart prints. A failure the caller can act on — invalid arguments, an
-//! unreadable configuration or store — is a tool result with `isError`, which the model reads and
-//! can correct; a protocol error means the server itself failed.
-//! stdout is the protocol channel; diagnostics go to stderr only.
+//! `hatel mcp` — the machine-facing surface: every query and emit command as a typed MCP tool over
+//! stdio, so an agent calls them in-protocol instead of shelling out and parsing stdout. Each tool
+//! returns exactly the JSON its CLI counterpart prints. A failure the caller can act on — invalid
+//! arguments, an unreadable configuration or store — is a tool result with `isError`, which the
+//! model reads and can correct; a protocol error means the server itself failed. stdout is the
+//! protocol channel; diagnostics go to stderr only.
 //!
-//! A server keeps the build it started from, while an upgrade replaces the installed file, so a
-//! call answered after one would read a store the new build may have reshaped and record under an
-//! older registry. Every call is refused instead, naming the reconnect step, once the file the
-//! server started from is no longer the one at its path ([`Executable::replaced`]).
+//! A server keeps the build it started from for as long as its session stays open, while an upgrade
+//! replaces the installed file. Answering itself after one would read a store the new build may
+//! have reshaped and record under an older registry, so once the file it started from is no longer
+//! the one at its path, it relays each call to a server of the installed build
+//! ([`Executable::relay`]).
 
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::SystemTime;
 
 use rmcp::{
     ErrorData as McpError, ServerHandler, ServiceExt,
-    handler::server::wrapper::Parameters,
-    model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig},
-    schemars, tool, tool_handler, tool_router,
+    handler::server::{tool::ToolCallContext, wrapper::Parameters},
+    model::{
+        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+        ServerCapabilities, ServerConfig,
+    },
+    schemars,
+    service::{RequestContext, RoleServer},
+    tool, tool_handler, tool_router,
     transport::stdio,
 };
 
@@ -78,25 +84,29 @@ impl Executable {
         Ok(Self { path, identity })
     }
 
-    /// Why this process must not answer: the file it started from is no longer the one at its path.
-    /// `None` while it still is.
-    fn replaced(&self) -> Option<String> {
-        let path = self.path.display();
-        let ours = env!("CARGO_PKG_VERSION");
-        let reconnect = "Reconnect the server (in Claude Code: /mcp → hatel → Reconnect; the \
-                         conversation stays open) and call again.";
-        match FileIdentity::of(&self.path) {
-            Ok(now) if now == self.identity => None,
-            Ok(_) => Some(format!(
-                "hatel at {path} was replaced after this MCP server started, so this server still \
-                 runs the earlier build ({ours}) and does not answer for the installed one. \
-                 {reconnect}"
-            )),
-            Err(e) => Some(format!(
-                "this MCP server ({ours}) cannot confirm it still runs the installed hatel: \
-                 {path}: {e}. {reconnect}"
-            )),
-        }
+    /// Whether the file at its path is still the one this process started from.
+    fn is_installed(&self) -> bool {
+        FileIdentity::of(&self.path).is_ok_and(|now| now == self.identity)
+    }
+
+    /// The installed build's answer to `call`, from a server of it started for this one call in
+    /// this process's directory and environment.
+    async fn relay(
+        &self,
+        call: CallToolRequestParams,
+    ) -> Result<CallToolResult, Box<dyn std::error::Error + Send + Sync>> {
+        let mut server = tokio::process::Command::new(&self.path)
+            .arg("mcp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()?;
+        let pipes = server.stdout.take().zip(server.stdin.take());
+        let client = ().serve(pipes.expect("both are piped")).await?;
+        let answer = client.call_tool(call).await;
+        client.cancel().await?;
+        server.wait().await?;
+        Ok(answer?)
     }
 }
 
@@ -319,8 +329,8 @@ impl HatelMcp {
 }
 
 impl HatelMcp {
-    /// A server that refuses every call once the file it started from is replaced. One whose file
-    /// could not be identified answers every call, and says so on stderr.
+    /// A server whose own file could not be identified answers every call itself, and says so on
+    /// stderr.
     fn new() -> Self {
         let started_from = Executable::current()
             .inspect_err(|e| {
@@ -340,14 +350,10 @@ impl HatelMcp {
         &self,
         work: impl FnOnce() -> Result<CallToolResult, String> + Send + 'static,
     ) -> Result<CallToolResult, McpError> {
-        if let Some(reason) = self.started_from.as_ref().and_then(Executable::replaced) {
-            return Ok(CallToolResult::error(vec![ContentBlock::text(reason)]));
-        }
         let result = tokio::task::spawn_blocking(work)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
-        Ok(result
-            .unwrap_or_else(|message| CallToolResult::error(vec![ContentBlock::text(message)])))
+        Ok(result.unwrap_or_else(failure))
     }
 }
 
@@ -437,11 +443,35 @@ fn emit_tool(p: EmitParams) -> Result<CallToolResult, String> {
     }
 }
 
-// `call_tool`/`list_tools` come from the router; `get_info` is written out so the
-// server identifies as hatel (not the SDK) and carries usage instructions a client
-// can show its agent.
+// `list_tools` comes from the router; `get_info` is written out so the server identifies as hatel
+// (not the SDK) and carries usage instructions a client can show its agent.
 #[tool_handler]
 impl ServerHandler for HatelMcp {
+    async fn call_tool(
+        &self,
+        call: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        match &self.started_from {
+            Some(started_from) if !started_from.is_installed() => {
+                let answer = started_from.relay(call).await.unwrap_or_else(|e| {
+                    failure(format!(
+                        "{} was replaced after this MCP server ({}) started, and the installed \
+                         build did not answer: {e}",
+                        started_from.path.display(),
+                        env!("CARGO_PKG_VERSION")
+                    ))
+                });
+                Ok(answer.into())
+            }
+            _ => {
+                Self::tool_router()
+                    .call(ToolCallContext::new(self, call, context))
+                    .await
+            }
+        }
+    }
+
     fn get_info(&self) -> ServerConfig {
         let mut info = ServerConfig::default()
             .with_server_info(Implementation::new("hatel", env!("CARGO_PKG_VERSION")))
@@ -463,6 +493,10 @@ impl ServerHandler for HatelMcp {
 
 fn success(body: String) -> CallToolResult {
     CallToolResult::success(vec![ContentBlock::text(body)])
+}
+
+fn failure(message: String) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(message)])
 }
 
 /// Serve MCP over stdio until the client disconnects (a clean disconnect is a normal
@@ -499,114 +533,39 @@ pub fn run() -> i32 {
 mod tests {
     use super::*;
 
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    fn started_from(path: &Path) -> HatelMcp {
-        HatelMcp {
-            started_from: Some(Executable {
-                path: path.to_path_buf(),
-                identity: FileIdentity::of(path).unwrap(),
-            }),
-        }
-    }
-
-    /// Answers one call on `server` with work that records whether it ran.
-    async fn call(server: &HatelMcp) -> (CallToolResult, bool) {
-        let ran = Arc::new(AtomicBool::new(false));
-        let flag = ran.clone();
-        let result = server
-            .answer(move || {
-                flag.store(true, Ordering::SeqCst);
-                Ok(success("answered".into()))
-            })
-            .await
-            .expect("a refusal is a result, not a protocol error");
-        (result, ran.load(Ordering::SeqCst))
-    }
-
-    fn text(result: &CallToolResult) -> &str {
-        result.content[0].as_text().map_or("", |t| t.text.as_str())
-    }
-
-    #[tokio::test]
-    async fn invalid_arguments_are_tool_errors_the_model_can_read() {
-        let result = HatelMcp { started_from: None }
-            .answer(|| {
-                report_tool(ReportParams {
-                    window: Some("7 days".into()),
-                    ..Default::default()
-                })
-            })
-            .await
-            .expect("a tool failure is a result, not a protocol error");
-        assert_eq!(result.is_error, Some(true));
-        assert!(text(&result).contains("invalid window"));
-    }
-
-    #[tokio::test]
-    async fn a_server_whose_executable_is_still_installed_answers() {
-        let dir = tempfile::tempdir().unwrap();
-        let exe = dir.path().join("hatel");
-        std::fs::write(&exe, "build A").unwrap();
-        let (result, ran) = call(&started_from(&exe)).await;
-        assert!(ran);
-        assert_eq!(text(&result), "answered");
+    fn installed(dir: &tempfile::TempDir) -> Executable {
+        let path = dir.path().join("hatel");
+        std::fs::write(&path, "build A").unwrap();
+        let identity = FileIdentity::of(&path).unwrap();
+        Executable { path, identity }
     }
 
     /// The installer's path: a staged copy renamed over the installed file. The copy keeps the
     /// installed file's length and modification time, so only the inode tells the two apart, which
     /// Windows does not expose (see [`FileIdentity`]).
     #[cfg(unix)]
-    #[tokio::test]
-    async fn a_server_whose_executable_was_replaced_refuses_without_answering() {
+    #[test]
+    fn a_copy_renamed_over_the_executable_is_a_replacement() {
         let dir = tempfile::tempdir().unwrap();
-        let exe = dir.path().join("hatel");
-        std::fs::write(&exe, "build A").unwrap();
-        let server = started_from(&exe);
+        let exe = installed(&dir);
+        assert!(exe.is_installed());
         let staged = dir.path().join("hatel.staged");
         std::fs::write(&staged, "build A").unwrap();
-        let installed = std::fs::metadata(&exe).unwrap().modified().unwrap();
         std::fs::File::options()
             .write(true)
             .open(&staged)
             .unwrap()
-            .set_modified(installed)
+            .set_modified(exe.identity.modified.unwrap())
             .unwrap();
-        std::fs::rename(&staged, &exe).unwrap();
-
-        let (result, ran) = call(&server).await;
-        assert!(!ran);
-        assert_eq!(result.is_error, Some(true));
-        assert!(text(&result).contains("was replaced after this MCP server started"));
-        assert!(text(&result).contains("/mcp → hatel → Reconnect"));
+        std::fs::rename(&staged, &exe.path).unwrap();
+        assert!(!exe.is_installed());
     }
 
-    #[tokio::test]
-    async fn a_server_whose_executable_was_rewritten_in_place_refuses() {
+    #[test]
+    fn an_executable_rewritten_in_place_is_a_replacement() {
         let dir = tempfile::tempdir().unwrap();
-        let exe = dir.path().join("hatel");
-        std::fs::write(&exe, "build A").unwrap();
-        let server = started_from(&exe);
-        std::fs::write(&exe, "build B, longer").unwrap();
-
-        let (result, ran) = call(&server).await;
-        assert!(!ran);
-        assert_eq!(result.is_error, Some(true));
-        assert!(text(&result).contains("was replaced after this MCP server started"));
-        assert!(text(&result).contains("/mcp → hatel → Reconnect"));
-    }
-
-    #[tokio::test]
-    async fn a_server_whose_executable_is_gone_refuses() {
-        let dir = tempfile::tempdir().unwrap();
-        let exe = dir.path().join("hatel");
-        std::fs::write(&exe, "build A").unwrap();
-        let server = started_from(&exe);
-        std::fs::remove_file(&exe).unwrap();
-
-        let (result, ran) = call(&server).await;
-        assert!(!ran);
-        assert!(text(&result).contains("cannot confirm it still runs the installed hatel"));
+        let exe = installed(&dir);
+        std::fs::write(&exe.path, "build B, longer").unwrap();
+        assert!(!exe.is_installed());
     }
 }

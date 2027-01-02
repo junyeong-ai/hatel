@@ -355,7 +355,7 @@ home = "/Users/me/.codex"
 |---|---|
 | 데이터가 보이지 않을 때 | `hatel doctor`를 실행합니다. 로컬 기록만 쓴다면 `hatel doctor --local`을 실행합니다 |
 | 설정을 바꿨을 때 | `hatel service --restart` |
-| 업그레이드할 때 | 설치 명령을 다시 실행한 뒤, 열려 있는 Claude Code에서 `/mcp` → `hatel` → `Reconnect`를 고릅니다. 대화는 유지됩니다 |
+| 업그레이드할 때 | 설치 명령을 다시 실행합니다. 열려 있는 Claude Code의 MCP 호출도 새 버전이 답합니다. 새로 생긴 도구나 옵션은 `/mcp` → `hatel` → `Reconnect` 뒤에 보입니다 |
 | 전달 상태를 볼 때 | 로컬 기록은 `hatel deliveries`, Claude Code 신호는 `hatel doctor` |
 | 수신기 로그를 볼 때 | macOS는 `~/Library/Logs/hatel/serve.log`, Linux는 `journalctl --user -u hatel` |
 | 원장을 백업할 때 | 파일을 복사하지 않고 [SQLite backup API](https://www.sqlite.org/backup.html)를 씁니다 |
