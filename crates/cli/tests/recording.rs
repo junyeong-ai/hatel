@@ -463,38 +463,40 @@ fn mcp_session(
 #[cfg(unix)]
 #[test]
 fn an_mcp_server_open_across_an_upgrade_answers_with_the_installed_build() {
-    use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();
     std::fs::write(
         home.path().join("config.toml"),
         format!("[storage]\nstate_dir = {:?}\n", home.path().join("state")),
     )
     .unwrap();
-    let installed = home.path().join("hatel");
+    // Each file this test runs is written by a process of its own. A process another test starts
+    // meanwhile can inherit a descriptor this one is writing through, and Linux runs no file that
+    // is open for writing.
+    let shell = |script: &str| {
+        let status = Command::new("sh")
+            .args(["-c", script])
+            .env("BUILD", env!("CARGO_BIN_EXE_hatel"))
+            .current_dir(home.path())
+            .status();
+        assert!(status.unwrap().success());
+    };
     let call = [serde_json::json!({"name": "emit", "arguments": {
         "kind": "check", "payload": {"name": "lint", "outcome": "passed"}}})];
-    let session = |opened: &dyn Fn()| {
-        std::fs::copy(env!("CARGO_BIN_EXE_hatel"), &installed).unwrap();
-        let mut command = Command::new(&installed);
+    let session = |upgrade: &str| {
+        shell(r#"cp "$BUILD" hatel"#);
+        let mut command = Command::new(home.path().join("hatel"));
         command.envs(
             isolated(home.path())
                 .get_envs()
                 .filter_map(|(key, value)| Some((key.to_owned(), value?.to_owned()))),
         );
-        mcp_session(command, &call, opened).remove(0)
+        mcp_session(command, &call, || shell(upgrade)).remove(0)
     };
 
-    let upgraded = session(&|| {
-        let staged = home.path().join("hatel.staged");
-        let build = env!("CARGO_BIN_EXE_hatel");
-        let script = format!(
-            "#!/bin/sh\n: > '{}/asked'\nexec '{build}' \"$@\"\n",
-            home.path().display()
-        );
-        std::fs::write(&staged, script).unwrap();
-        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::rename(&staged, &installed).unwrap();
-    });
+    let upgraded = session(
+        r#"printf '#!/bin/sh\n: > "%s/asked"\nexec "%s" "$@"\n' "$PWD" "$BUILD" > staged &&
+           chmod +x staged && mv staged hatel"#,
+    );
     assert_eq!(upgraded["isError"], false, "{upgraded}");
     assert!(
         upgraded["content"][0]["text"]
@@ -504,7 +506,7 @@ fn an_mcp_server_open_across_an_upgrade_answers_with_the_installed_build() {
     );
     assert!(home.path().join("asked").exists());
 
-    let removed = session(&|| std::fs::remove_file(&installed).unwrap());
+    let removed = session("rm hatel");
     assert_eq!(removed["isError"], true, "{removed}");
     assert!(
         removed["content"][0]["text"]
