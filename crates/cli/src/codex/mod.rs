@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime};
 use hatel_core::config::Retention;
 use hatel_core::jsonl::{self, FileId};
 use hatel_core::model::source_record_id;
-use hatel_core::sink::{WRITE_BATCH, ledger_file};
+use hatel_core::sink::{LedgerId, WRITE_BATCH};
 use hatel_core::{
     Config, Envelope, Payload, ProjectRef, Registry, SqliteSink, make_envelope, resolve_project,
     resolve_removed_project,
@@ -80,7 +80,7 @@ fn is_zstd(path: &Path) -> bool {
 struct ReadThrough {
     home: PathBuf,
     kinds: Vec<String>,
-    ledger: Option<FileId>,
+    ledger: Option<LedgerId>,
     through: SystemTime,
 }
 
@@ -90,7 +90,7 @@ impl ReadThrough {
         serde_json::from_slice::<Self>(&text)
             .ok()
             .filter(|read| {
-                read.home == home && read.kinds == KINDS && read.ledger == ledger_file(cfg)
+                read.home == home && read.kinds == KINDS && read.ledger == LedgerId::of(cfg)
             })
             .map(|read| read.through)
     }
@@ -233,7 +233,7 @@ impl Sessions {
         let read = ReadThrough {
             home: self.home.clone(),
             kinds: KINDS.map(String::from).into(),
-            ledger: ledger_file(&self.cfg),
+            ledger: LedgerId::of(&self.cfg),
             through: started,
         };
         read.save(&self.cfg)
