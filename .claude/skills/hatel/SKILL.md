@@ -42,7 +42,8 @@ hatel records --kind check --filter outcome=failed --limit 0
 
 - Each Kind's `description`, in every JSON answer, says what a record is and what its figures do not
   say. Read it before adding or comparing figures, and pass on the limits that bear on the answer.
-- Read `sum` with `valid_count`, `missing_count` and `invalid_count`. `—` is unmeasured, `0` is a
+- Read `sum` with `valid_count`, and with `missing_count` and `invalid_count`, which appear only when
+  a record lacks the value or holds an unreadable one. `—` is unmeasured, `0` is a
   measured zero, and `7 (1/3)` sums one measured record of three.
 - The `cost` section is lifetime session totals selected by last activity, not what was spent in the
   period; `claude.api_request` is the period's. Both are estimates, not invoices.

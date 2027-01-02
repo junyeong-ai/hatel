@@ -102,6 +102,7 @@ pub fn build_query_registry(
 #[derive(Debug, Serialize)]
 pub struct Inventory {
     pub unreadable_kinds: Option<UnreadableKinds>,
+    /// The contracts records are stored under other than the ones the loaded Kinds carry.
     pub stored_contracts: Vec<crate::catalog::StoredContract>,
     pub storage_error: Option<String>,
 }
@@ -113,7 +114,13 @@ impl Inventory {
             Err(error) => (None, Some(error.to_string())),
         };
         let stored_contracts = match crate::catalog::stored(cfg) {
-            Ok(contracts) => contracts,
+            Ok(mut contracts) => {
+                contracts.retain(|stored| {
+                    reg.kind(&stored.definition.name)
+                        .is_none_or(|loaded| loaded.schema_id != stored.schema_id)
+                });
+                contracts
+            }
             Err(error) => {
                 storage_error.get_or_insert_with(|| error.to_string());
                 Vec::new()
