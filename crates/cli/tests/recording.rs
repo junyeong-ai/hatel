@@ -145,7 +145,13 @@ fn incompatible_contracts_are_excluded_and_selected_history_uses_its_saved_defin
             .find(|k| k["name"] == "sample.duration")
             .unwrap();
         ids.push(spec["schema_id"].as_str().unwrap().to_string());
-        assert_eq!(value["stored_contracts"].as_array().unwrap().len(), version);
+        let superseded: Vec<&str> = value["stored_contracts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|contract| contract["schema_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(superseded, ids[..version - 1]);
     }
     let current = isolated(home.path())
         .args(["report", "--kind", "sample.duration", "--format", "json"])

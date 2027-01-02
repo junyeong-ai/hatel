@@ -448,11 +448,10 @@ struct Grouped {
     total_column: usize,
 }
 
-/// Where one measure's aggregates sit in a grouped row: six from `start`, then one count per
-/// duration bucket bound, then the duration quantiles' column.
+/// Where one measure's aggregates sit in a grouped row: six from `start`, then a duration's
+/// quantiles.
 struct MeasureColumns {
     start: usize,
-    bounds: Vec<f64>,
     quantiles: Option<usize>,
 }
 
@@ -513,30 +512,12 @@ fn grouped(
             format!("MIN(value{i})"),
             format!("MAX(value{i})"),
         ]);
-        let scale = match spec.field_specs[measure].unit.as_deref() {
-            Some("s") => Some(1.0),
-            Some("ms") => Some(1000.0),
-            _ => None,
-        };
-        let bounds: Vec<f64> = scale
-            .map(|scale| {
-                [0.01, 0.1, 1.0, 10.0, 60.0, 300.0]
-                    .map(|b| b * scale)
-                    .to_vec()
-            })
-            .unwrap_or_default();
-        for bound in &bounds {
-            columns.push(format!("COUNT(CASE WHEN value{i}<={bound} THEN 1 END)"));
-        }
-        let quantiles = scale.map(|_| {
+        let duration = matches!(spec.field_specs[measure].unit.as_deref(), Some("s" | "ms"));
+        let quantiles = duration.then(|| {
             columns.push(format!("hatel_quantiles(value{i})"));
             columns.len() - 1
         });
-        layouts.push(MeasureColumns {
-            start,
-            bounds,
-            quantiles,
-        });
+        layouts.push(MeasureColumns { start, quantiles });
     }
     let total_column = columns.len();
     columns.push("COUNT(*) OVER ()".into());
@@ -652,12 +633,7 @@ impl Grouped {
                 .iter()
                 .enumerate()
                 .map(|(i, name)| {
-                    let MeasureColumns {
-                        start,
-                        bounds,
-                        quantiles,
-                    } = &layouts[i];
-                    let start = *start;
+                    let MeasureColumns { start, quantiles } = layouts[i];
                     let valid_count: i64 = row.get(start + 1)?;
                     let missing_count: i64 = row.get(start + 2)?;
                     let sum: Option<f64> = row.get(start)?;
@@ -683,16 +659,6 @@ impl Grouped {
                         min: row.get(start + 4)?,
                         max: row.get(start + 5)?,
                         unit: spec.field_specs[name].unit.clone(),
-                        buckets: bounds
-                            .iter()
-                            .enumerate()
-                            .map(|(j, upper_bound)| {
-                                Ok(crate::report::Bucket {
-                                    upper_bound: *upper_bound,
-                                    count: row.get(start + 6 + j)?,
-                                })
-                            })
-                            .collect::<rusqlite::Result<Vec<_>>>()?,
                         quantiles: quantiles
                             .map(|column| row.get::<_, Option<String>>(column))
                             .transpose()?

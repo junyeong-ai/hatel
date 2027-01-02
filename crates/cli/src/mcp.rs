@@ -231,7 +231,7 @@ pub struct BatchParams {
 impl HatelMcp {
     #[tool(
         title = "Aggregate recorded telemetry",
-        description = "Aggregate the telemetry ledger over a period (a rolling window unless `since` fixes its start): per-Kind group counts and summed measures, plus the cost snapshot: sessions ranked by spend with their tokens_by_type (cache accounting), by_model (model mix) and by_agent (subagent budget) breakdowns, and their per-project rollup in cost_groups. Each Kind section aggregates only records whose `contracts[].resolution` is selected or compatible and counts the excluded ones. A non-null `unreadable_kinds` means the ledger holds Kinds no loaded schema declares, so this rollup covers less than was collected — report that rather than the totals alone. A section's `description` says what a record is and what its figures do not say: read it before adding or comparing them. Same JSON as `hatel report --format json`.",
+        description = "Aggregate the telemetry ledger over a period (a rolling window unless `since` fixes its start): per-Kind group counts and summed measures, plus the cost snapshot unless `kind` is given: sessions ranked by spend with their tokens_by_type (cache accounting), by_model (model mix) and by_agent (subagent budget) breakdowns, and their per-project rollup in cost_groups. Each Kind section aggregates only records whose `contracts[].resolution` is selected or compatible and counts the excluded ones. A non-null `unreadable_kinds` means the ledger holds Kinds no loaded schema declares, so this rollup covers less than was collected — report that rather than the totals alone. A section's `description` says what a record is and what its figures do not say: read it before adding or comparing them. Without `kind` the answer covers every Kind, so name the one a question is about. Same JSON as `hatel report --format json`.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn report(
@@ -255,7 +255,7 @@ impl HatelMcp {
 
     #[tool(
         title = "List queryable Kinds",
-        description = "List the queryable Kinds under `kinds` — each with its description, fields (the allow-list), group_key, measures, redact set, and the identity a count is of when one is declared — plus `stored_contracts` and `unreadable_kinds`: the Kinds the ledger holds that no loaded schema declares, so a partial registry is never mistaken for the whole one. Same JSON as `hatel kinds --json`.",
+        description = "List the queryable Kinds under `kinds` — each with its description, fields (the allow-list), group_key, measures, redact set, and the identity a count is of when one is declared — plus the `metadata_fields` every Kind can be grouped and filtered by, `stored_contracts`: the contracts records are stored under other than the current ones, and `unreadable_kinds`: the Kinds the ledger holds that no loaded schema declares, so a partial registry is never mistaken for the whole one. Same JSON as `hatel kinds --json`.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn kinds(&self) -> Result<CallToolResult, McpError> {

@@ -99,7 +99,7 @@ home = "/Users/me/.codex"
 | `0` | 실제로 측정된 0입니다 |
 | 측정값 자리의 `—` | 측정값이 없습니다 |
 | 그룹 이름 자리의 `—` | 묶은 필드가 없는 기록입니다 |
-| `7 (1/3)` | 기록 3개 중 측정된 1개의 합계입니다 |
+| `7 (1/3)` | 기록 3개 중 측정된 1개의 합계입니다. JSON에서는 값이 없거나 읽을 수 없는 기록이 있을 때만 `missing_count`, `invalid_count`가 나옵니다 |
 | JSON의 `quantiles` | 소요 시간의 p50, p90, p99입니다 |
 | 빈 결과 | 0이라는 뜻이 아닙니다. `error`, `storage_error`, `cost_error`, `unreadable_kinds`를 먼저 확인합니다 |
 | `since`보다 늦은 `retained_since` | 기간 앞부분에는 남아 있는 기록이 없습니다 |
@@ -119,7 +119,7 @@ home = "/Users/me/.codex"
 | `incompatible` | 현재 정의로 읽을 수 없음 | 건수만 |
 | `undefined` | 정의를 알 수 없음 | 건수만 |
 
-예전 계약으로 조회하려면 `hatel kinds --json`의 `stored_contracts`에서 `schema_id`를 찾아 `--kind`와 함께 `--contract`로 지정합니다.
+예전 계약으로 조회하려면 현재와 다른 계약을 모은 `hatel kinds --json`의 `stored_contracts`에서 `schema_id`를 찾아 `--kind`와 함께 `--contract`로 지정합니다.
 
 </details>
 

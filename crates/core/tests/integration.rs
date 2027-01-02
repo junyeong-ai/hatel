@@ -2568,7 +2568,7 @@ fn receipts_follow_storage_and_metadata_survives_the_round_trip() {
 }
 
 #[test]
-fn query_reports_zero_missing_invalid_and_duration_buckets_without_coercion() {
+fn query_reports_zero_missing_and_invalid_values_without_coercion() {
     let cfg = test_config(vec![]);
     let reg = build_registry(&cfg).unwrap();
     for payload in [
@@ -2601,8 +2601,6 @@ fn query_reports_zero_missing_invalid_and_duration_buckets_without_coercion() {
     assert_eq!(measure.avg, Some(500.0));
     assert_eq!(measure.min, Some(0.0));
     assert_eq!(measure.max, Some(1000.0));
-    assert_eq!(measure.buckets[0].count, 1);
-    assert_eq!(measure.buckets[2].count, 2);
 }
 
 #[test]

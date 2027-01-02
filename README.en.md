@@ -99,7 +99,7 @@ The receiver reads the session files Codex already writes, starting with the pas
 | `0` | A measured zero |
 | `—` in place of a measure | Nothing was measured |
 | `—` in place of a group name | Records without the field you grouped by |
-| `7 (1/3)` | A sum over the one measured record of three |
+| `7 (1/3)` | A sum over the one measured record of three. JSON carries `missing_count` and `invalid_count` only when some record has no value or an unreadable one |
 | `quantiles` in JSON | The p50, p90 and p99 of a duration |
 | An empty answer | Not necessarily zero. Check `error`, `storage_error`, `cost_error` and `unreadable_kinds` first |
 | `retained_since` later than `since` | The earlier part of the period holds no retained record |
@@ -119,7 +119,7 @@ The receiver reads the session files Codex already writes, starting with the pas
 | `incompatible` | The current definition cannot read it | Counted only |
 | `undefined` | No known definition | Counted only |
 
-To query under an earlier contract, find its `schema_id` in `stored_contracts` of `hatel kinds --json` and pass it as `--contract` with `--kind`.
+To query under an earlier contract, find its `schema_id` in `stored_contracts` of `hatel kinds --json`, which lists the contracts other than the current ones, and pass it as `--contract` with `--kind`.
 
 </details>
 

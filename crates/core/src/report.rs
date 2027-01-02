@@ -110,22 +110,24 @@ pub struct Measure {
     pub name: String,
     pub sum: f64,
     pub valid_count: i64,
+    /// Records without the field, serialized only when there are any.
+    #[serde(skip_serializing_if = "is_zero")]
     pub missing_count: i64,
+    /// Records whose value is not a finite number, serialized only when there are any.
+    #[serde(skip_serializing_if = "is_zero")]
     pub invalid_count: i64,
     pub avg: Option<f64>,
     pub min: Option<f64>,
     pub max: Option<f64>,
     pub unit: Option<String>,
-    pub buckets: Vec<Bucket>,
-    /// The distribution of a duration measure's valid values, by [`QUANTILES`]; empty for any
-    /// other measure and where no value was valid.
+    /// The distribution of a duration measure's valid values, by [`QUANTILES`]; empty, and left
+    /// out of JSON, for any other measure and where no value was valid.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub quantiles: Vec<Quantile>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Bucket {
-    pub upper_bound: f64,
-    pub count: i64,
+fn is_zero(count: &i64) -> bool {
+    *count == 0
 }
 
 /// The quantiles a duration measure reports: its median and its tail.

@@ -895,11 +895,9 @@ pub(crate) fn kinds_value(reg: &Registry, inspection: &Inventory) -> serde_json:
                 "name": s.name,
                 "description": s.description,
                 "mode": s.mode,
-                "fields": s.fields,
-                "field_specs": s.field_specs,
+                "fields": s.field_specs,
                 "version": s.version,
                 "schema_id": s.schema_id,
-                "metadata_fields": hatel_core::registry::METADATA_FIELDS,
                 "group_key": s.group_key,
                 "redact": s.redact,
                 "measures": s.measures,
@@ -908,6 +906,7 @@ pub(crate) fn kinds_value(reg: &Registry, inspection: &Inventory) -> serde_json:
         })
         .collect();
     serde_json::json!({ "kinds": kinds,
+        "metadata_fields": hatel_core::registry::METADATA_FIELDS,
         "unreadable_kinds": inspection.unreadable_kinds,
         "stored_contracts": inspection.stored_contracts,
         "storage_error": inspection.storage_error })
