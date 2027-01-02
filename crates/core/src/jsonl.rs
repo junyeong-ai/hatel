@@ -3,32 +3,36 @@
 
 use std::io::BufRead;
 use std::path::Path;
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-/// The file a position was measured in, so a file replaced under the same path is read from its
-/// start instead of from an offset into different content. Where the platform names no file
-/// identity (outside Unix), only a file shorter than its position is read again.
+/// One file, told from another put at its path later: a position measured in the one says nothing
+/// about the other. Its inode, which a file created after this one is deleted can take over, counts
+/// beside its creation time. Windows exposes no inode, and can give a file created at a path just
+/// vacated the creation time of the one before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileId {
+    #[cfg(unix)]
     device: u64,
+    #[cfg(unix)]
     inode: u64,
+    /// `None` where the file system records none.
+    created: Option<SystemTime>,
 }
 
 impl FileId {
-    #[cfg(unix)]
-    pub fn of(metadata: &std::fs::Metadata) -> Option<Self> {
+    pub fn of(metadata: &std::fs::Metadata) -> Self {
+        #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
-        Some(Self {
+        Self {
+            #[cfg(unix)]
             device: metadata.dev(),
+            #[cfg(unix)]
             inode: metadata.ino(),
-        })
-    }
-
-    #[cfg(not(unix))]
-    pub fn of(_: &std::fs::Metadata) -> Option<Self> {
-        None
+            created: metadata.created().ok(),
+        }
     }
 }
 

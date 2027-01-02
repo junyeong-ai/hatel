@@ -92,6 +92,14 @@ pub fn build_sink(cfg: &Config, registry: &crate::Registry) -> SqliteSink {
     )
 }
 
+/// Which ledger file `cfg` names, or `None` before its first record. How far a source has been read
+/// holds only for the ledger its records went to, so a reader keeps this beside its position and
+/// starts over in another one.
+pub fn ledger_file(cfg: &Config) -> Option<crate::jsonl::FileId> {
+    let metadata = std::fs::metadata(cfg.database()).ok()?;
+    Some(crate::jsonl::FileId::of(&metadata))
+}
+
 /// Whether a store this build can write: one [`read`] accepts, since the first write creates the
 /// schema in a store that has none.
 pub fn write_readiness(path: &Path) -> crate::Result<()> {

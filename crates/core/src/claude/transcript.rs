@@ -2,11 +2,12 @@
 //!
 //! A transcript is JSON Lines that only grows, so each read resumes at the byte after the last
 //! complete line the previous read recorded. That position is kept per transcript under the state
-//! directory, with the file's identity: a transcript replaced or shortened is read again from its
-//! start. Every response is keyed by its API request id, so reading a line twice, two hooks reading
-//! one transcript at once, or a forked session's copy of its parent's responses all leave one
-//! record per request. Reading is therefore correct without the position, which only spares the
-//! work; an unreadable position is read as none.
+//! directory, with the identity of the transcript and of the ledger: a transcript replaced or
+//! shortened, or one read into another ledger, is read again from its start. Every response is
+//! keyed by its API request id, so reading a line twice, two hooks reading one transcript at once,
+//! or a forked session's copy of its parent's responses all leave one record per request. Reading
+//! is therefore correct without the position, which only spares the work; an unreadable position is
+//! read as none.
 //!
 //! A subagent's hook can run before its last response reaches its transcript, and no later event
 //! names that transcript again. So a subagent's transcript is remembered under its session, and the
@@ -20,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::jsonl::{self, FileId};
 use crate::registry::Registry;
+use crate::sink::ledger_file;
 use crate::{Config, Payload, ProjectRef, make_envelope};
 
 pub const KIND: &str = "claude.response";
@@ -137,7 +139,7 @@ pub fn read(
     let identity = FileId::of(&metadata);
     let positions = cfg.state_dir.join(POSITIONS);
     let start = Position::load(&positions, transcript)
-        .filter(|p| p.file == identity && p.offset <= metadata.len())
+        .filter(|p| p.of(identity, ledger_file(cfg)) && p.offset <= metadata.len())
         .map_or(0, |p| p.offset);
     if start == metadata.len() {
         return Ok(Read::default());
@@ -151,7 +153,13 @@ pub fn read(
             batch => sink.write_new(batch)?.records,
         };
         batch.clear();
-        Position::save(&positions, transcript, identity, offset);
+        let position = Position {
+            transcript: transcript.to_path_buf(),
+            file: identity,
+            ledger: ledger_file(cfg),
+            offset,
+        };
+        position.save(&positions);
         crate::Result::Ok(written)
     };
     let offset = jsonl::complete_lines(transcript, BufReader::new(file), start, |line, offset| {
@@ -290,12 +298,14 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         .any(|window| window == needle)
 }
 
-/// How far a transcript has been read: the byte after the last complete line recorded.
+/// How far a transcript has been read into a ledger: the byte after the last complete line
+/// recorded.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Position {
     transcript: PathBuf,
-    file: Option<FileId>,
+    file: FileId,
+    ledger: Option<FileId>,
     offset: u64,
 }
 
@@ -312,21 +322,22 @@ impl Position {
             .filter(|p| p.transcript == transcript)
     }
 
-    /// Store `offset` unless another read of the same file already got further. Written through a
-    /// rename, so a reader never sees half a position.
-    fn save(positions: &Path, transcript: &Path, file: Option<FileId>, offset: u64) {
-        if Self::load(positions, transcript).is_some_and(|p| p.file == file && p.offset >= offset) {
+    fn of(&self, file: FileId, ledger: Option<FileId>) -> bool {
+        self.file == file && self.ledger == ledger
+    }
+
+    /// Store this position unless another read of the same file already got further. Written through
+    /// a rename, so a reader never sees half a position.
+    fn save(&self, positions: &Path) {
+        if Self::load(positions, &self.transcript)
+            .is_some_and(|p| p.of(self.file, self.ledger) && p.offset >= self.offset)
+        {
             return;
         }
-        let position = Self {
-            transcript: transcript.to_path_buf(),
-            file,
-            offset,
-        };
-        let path = Self::path(positions, transcript);
+        let path = Self::path(positions, &self.transcript);
         let staged = path.with_extension(format!("{}.tmp", std::process::id()));
         let written = crate::config::create_state_dir(positions)
-            .and_then(|()| std::fs::write(&staged, serde_json::to_vec(&position)?))
+            .and_then(|()| std::fs::write(&staged, serde_json::to_vec(self)?))
             .and_then(|()| std::fs::rename(&staged, &path));
         if let Err(e) = written {
             // The responses are recorded; without the position the next read only repeats work.
@@ -542,6 +553,20 @@ mod tests {
 
         assert_eq!(read_once(&cfg, &registry, &transcript).recorded, 1);
         assert_eq!(stored(&cfg).len(), 2);
+    }
+
+    #[test]
+    fn a_new_ledger_is_given_the_responses_an_earlier_one_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config(dir.path());
+        let registry = crate::schema::load_core().unwrap();
+        let transcript = dir.path().join("s.jsonl");
+        append(&transcript, &assistant("S", "req_1", 42));
+        read_once(&cfg, &registry, &transcript);
+        std::fs::rename(cfg.database(), dir.path().join("aside.db")).unwrap();
+
+        assert_eq!(read_once(&cfg, &registry, &transcript).recorded, 1);
+        assert_eq!(stored(&cfg).len(), 1);
     }
 
     #[test]
