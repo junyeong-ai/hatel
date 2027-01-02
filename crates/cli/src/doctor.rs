@@ -703,6 +703,39 @@ fn report_receiver(
 /// it, so this is where an unreachable destination becomes visible.
 fn report_forwarding(sec: &mut Section, authority: &str, forwarding: &receiver::Forwarding) {
     for d in &forwarding.destinations {
+        let receiver::Withheld {
+            project,
+            account,
+            unknown_session,
+        } = d.withheld;
+        let withheld: Vec<String> = [
+            (
+                project,
+                "of a project `projects` or `exclude_projects` keeps from it, or of none",
+            ),
+            (
+                account,
+                "of a Claude account not in its `accounts`, or of none",
+            ),
+            (
+                unknown_session,
+                "of sessions whose start no hook reported, so their project is not known",
+            ),
+        ]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, reason)| format!("{count} {reason}"))
+        .collect();
+        if !withheld.is_empty() {
+            sec.note(
+                Check::ForwardingWithheld,
+                format!(
+                    "receiver at {authority} withheld batch(es) from {} since it started: {}",
+                    d.endpoint,
+                    withheld.join("; ")
+                ),
+            );
+        }
         let sent = d.delivered + d.failed;
         let last = d
             .last_failure
@@ -729,16 +762,6 @@ fn report_forwarding(sec: &mut Section, authority: &str, forwarding: &receiver::
             "receiver at {authority} dropped {} batch(es) because a destination's queue was full",
             forwarding.dropped_queue_full
         ));
-    }
-    if forwarding.dropped_unattributed > 0 {
-        sec.note(
-            Check::ForwardingWithheld,
-            format!(
-                "receiver at {authority} withheld {} batch(es) from project-filtered destinations \
-             because their sessions were never attributed to a project",
-                forwarding.dropped_unattributed
-            ),
-        );
     }
 }
 
@@ -1954,6 +1977,7 @@ mod tests {
                 delivered,
                 failed,
                 last_failure: last.map(Into::into),
+                withheld: Default::default(),
             }
         };
         let forwarding = receiver::Forwarding {
@@ -1965,9 +1989,15 @@ mod tests {
                     Some("failed: connect timed out"),
                 ),
                 destination("https://up.example", 5, 0, None),
+                receiver::ForwardingDestination {
+                    withheld: receiver::Withheld {
+                        account: 7,
+                        ..Default::default()
+                    },
+                    ..destination("https://other-account.example", 0, 0, None)
+                },
             ],
             dropped_queue_full: 2,
-            dropped_unattributed: 0,
         };
         let mut sec = Section::new("receiver", "receiver:");
         report_forwarding(&mut sec, "127.0.0.1:4318", &forwarding);
@@ -1976,7 +2006,7 @@ mod tests {
             .iter()
             .map(|f| (f.status, f.message.as_str()))
             .collect();
-        assert_eq!(found.len(), 3);
+        assert_eq!(found.len(), 5);
         assert_eq!(found[0].0, Status::Warn);
         assert!(
             found[0]
@@ -1989,8 +2019,14 @@ mod tests {
                 .ends_with("not retried (last: failed: connect timed out)")
         );
         assert_eq!(found[1].0, Status::Ok);
-        assert_eq!(found[2].0, Status::Warn);
-        assert!(found[2].1.contains("dropped 2 batch(es)"));
+        assert!(
+            found[2]
+                .1
+                .ends_with("7 of a Claude account not in its `accounts`, or of none")
+        );
+        assert!(found[3].1.contains("forwarded nothing"));
+        assert_eq!(found[4].0, Status::Warn);
+        assert!(found[4].1.contains("dropped 2 batch(es)"));
     }
 
     #[test]
