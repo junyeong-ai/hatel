@@ -177,10 +177,10 @@ impl Exporter {
         if let Some(count) = tallies.queue_full.tally(when) {
             note_queue_full(count);
         }
-        if let Some(count) = tallies.unresolved.tally(when) {
-            note_unresolved(count);
-        }
         for (endpoint, destination) in &tallies.destinations {
+            if let Some(count) = destination.unknown_session.tally(when) {
+                note_unknown_session(endpoint, count);
+            }
             if let Some(count) = destination.failed.tally(when) {
                 eprintln!("hatel: export to {endpoint}: {count} failed delivery(ies) so far");
             }
@@ -202,13 +202,17 @@ impl Exporter {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .clone(),
+                withheld: crate::receiver::Withheld {
+                    project: d.other_project.load(Ordering::Relaxed),
+                    account: d.other_account.load(Ordering::Relaxed),
+                    unknown_session: d.unknown_session.count(),
+                },
             })
             .collect();
         destinations.sort_by(|a, b| a.endpoint.cmp(&b.endpoint));
         crate::receiver::Forwarding {
             destinations,
             dropped_queue_full: tallies.queue_full.count(),
-            dropped_unattributed: tallies.unresolved.count(),
         }
     }
 
@@ -225,9 +229,6 @@ impl Exporter {
 struct Tallies {
     /// Batches dropped because the queue was full.
     queue_full: Throttle,
-    /// Batches dropped for the filtered destination(s) because their session never appeared in
-    /// the index.
-    unresolved: Throttle,
     /// What each destination's forwarding has come to, by endpoint — built from the destinations up
     /// front, so the handle and the drain task share it without another lock.
     destinations: HashMap<String, DestinationTally>,
@@ -245,13 +246,17 @@ impl Tallies {
     }
 }
 
-/// One destination's forwards since the receiver started. Native forwarding does not retry, so a
-/// failed batch never reached the destination.
+/// What became of one destination's batches since the receiver started. Native forwarding does not
+/// retry, so a failed batch never reached the destination. The other counts are
+/// [`crate::receiver::Withheld`]'s.
 #[derive(Default)]
 struct DestinationTally {
     delivered: AtomicU64,
     failed: Throttle,
     last_failure: Mutex<Option<String>>,
+    other_project: AtomicU64,
+    other_account: AtomicU64,
+    unknown_session: Throttle,
 }
 
 /// An error with every cause beneath it. A request error's own message names only the request; what
@@ -449,13 +454,14 @@ impl Worker {
             BatchProjects::Unindexed(_) => {
                 // Park list full — fail closed for the filtered targets, visibly.
                 self.forward(&out, TargetSet::UnfilteredOnly, None).await;
-                self.record_unresolved_drop();
+                self.withhold_unknown_session();
                 self.release(&out);
             }
             BatchProjects::Unattributable => {
                 // Not JSON, or no session.id anywhere — no index catch-up can change that, so the
                 // filtered targets fail closed now (`doctor` explains a wrong-protocol setup).
                 self.forward(&out, TargetSet::UnfilteredOnly, None).await;
+                self.withhold_other_project();
                 self.release(&out);
             }
         }
@@ -481,7 +487,8 @@ impl Worker {
                     self.forward(&d.out, TargetSet::FilteredOnly, Some(&projects))
                         .await;
                 }
-                _ => self.record_unresolved_drop(),
+                BatchProjects::Unindexed(_) => self.withhold_unknown_session(),
+                BatchProjects::Unattributable => self.withhold_other_project(),
             }
             self.release(&d.out);
         }
@@ -494,11 +501,26 @@ impl Worker {
             .fetch_sub(out.body.len(), Ordering::Relaxed);
     }
 
-    /// Count a batch the filtered destination(s) never received because its session never made it
-    /// into the index, noted through [`crate::throttle`] like `record_drop`.
-    fn record_unresolved_drop(&self) {
-        if let Some(count) = self.tallies.unresolved.occur(Instant::now()) {
-            note_unresolved(count);
+    fn project_filtered(&self) -> impl Iterator<Item = (&str, &DestinationTally)> {
+        self.targets
+            .iter()
+            .filter(|t| t.projects.is_filtered())
+            .map(|t| (t.endpoint.as_str(), &self.tallies.destinations[&t.endpoint]))
+    }
+
+    /// Count a batch whose session never made it into the index, noted through
+    /// [`crate::throttle`] like `record_drop`.
+    fn withhold_unknown_session(&self) {
+        for (endpoint, destination) in self.project_filtered() {
+            if let Some(count) = destination.unknown_session.occur(Instant::now()) {
+                note_unknown_session(endpoint, count);
+            }
+        }
+    }
+
+    fn withhold_other_project(&self) {
+        for (_, destination) in self.project_filtered() {
+            destination.other_project.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -556,13 +578,16 @@ impl Worker {
             if !addressed {
                 continue;
             }
+            let destination = &destinations[&target.endpoint];
             if filtered {
                 let allowed = projects.is_some_and(|ps| {
                     ps.iter()
                         .all(|(label, key)| target.projects.allows(label, key))
                 });
                 if !allowed {
-                    continue; // project not allowed here, or undeterminable → fail closed
+                    // project not allowed here, or undeterminable → fail closed
+                    destination.other_project.fetch_add(1, Ordering::Relaxed);
+                    continue;
                 }
             }
             if target.accounts.is_filtered() {
@@ -572,7 +597,9 @@ impl Worker {
                     .as_ref()
                     .is_some_and(|emails| emails.iter().all(|e| target.accounts.allows(e)));
                 if !allowed {
-                    continue; // account not allowed here, or a record names none → fail closed
+                    // account not allowed here, or a record names none → fail closed
+                    destination.other_account.fetch_add(1, Ordering::Relaxed);
+                    continue;
                 }
             }
             let url = format!("{}{}", target.endpoint, out.signal.path());
@@ -633,7 +660,6 @@ impl Worker {
             for (k, v) in &target.headers {
                 req = req.header(k, v);
             }
-            let destination = &destinations[&target.endpoint];
             let failure = match req.send().await {
                 Ok(resp) if resp.status().is_success() => {
                     destination.delivered.fetch_add(1, Ordering::Relaxed);
@@ -702,10 +728,10 @@ fn note_queue_full(count: u64) {
     );
 }
 
-fn note_unresolved(count: u64) {
+fn note_unknown_session(endpoint: &str, count: u64) {
     eprintln!(
-        "hatel: {count} batch(es) so far had no indexed session — dropped for the \
-         project-filtered destination(s) (fail closed)"
+        "hatel: withheld {count} batch(es) so far from {endpoint} — no hook reported the start of \
+         their sessions, so their project is not known"
     );
 }
 
@@ -977,6 +1003,7 @@ mod tests {
             0,
             "a filtered batch is not a failure"
         );
+        assert_eq!(destination.other_account.load(Ordering::Relaxed), 2);
         server.abort();
     }
 
@@ -1112,7 +1139,13 @@ mod tests {
             1,
             "RACER still parked after an unrelated index advance"
         );
-        assert_eq!(worker.tallies.unresolved.count(), 0, "nothing dropped");
+        assert_eq!(
+            worker.tallies.destinations[&format!("http://{addr}")]
+                .unknown_session
+                .count(),
+            0,
+            "nothing dropped"
+        );
 
         // RACER's own append lands — the next batch flushes the parked body.
         started(dir.path(), "RACER", Some("alpha"));
@@ -1247,7 +1280,13 @@ mod tests {
         worker.index.refresh();
         worker.retry_deferred(true).await;
         assert!(worker.deferred.is_empty(), "nothing stays parked");
-        assert_eq!(worker.tallies.unresolved.count(), 1, "the drop is counted");
+        assert_eq!(
+            worker.tallies.destinations["http://127.0.0.1:9"]
+                .unknown_session
+                .count(),
+            1,
+            "the drop is counted"
+        );
         assert_eq!(qb.load(Ordering::Relaxed), 0, "bytes released");
     }
 

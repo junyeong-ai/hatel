@@ -51,9 +51,6 @@ pub struct Forwarding {
     pub destinations: Vec<ForwardingDestination>,
     /// Batches dropped because a destination's queue was full.
     pub dropped_queue_full: u64,
-    /// Batches dropped for project-filtered destinations because their sessions were never
-    /// attributed to a project.
-    pub dropped_unattributed: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -63,6 +60,20 @@ pub struct ForwardingDestination {
     pub failed: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_failure: Option<String>,
+    /// Absent from a receiver of a build that does not count them.
+    #[serde(default)]
+    pub withheld: Withheld,
+}
+
+/// Batches a destination's filters kept from it, by what each batch's records name.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Withheld {
+    /// A project the destination does not take, or work outside any repository.
+    pub project: u64,
+    /// A Claude account the destination does not take, or no account.
+    pub account: u64,
+    /// A session whose start no hook reported, so its project is not known.
+    pub unknown_session: u64,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]

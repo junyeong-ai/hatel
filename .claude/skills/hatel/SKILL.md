@@ -118,4 +118,7 @@ counted but unread. When meaning changes, raise `version`.
 - Claude Code strips `OTEL_*` from child processes, so this shell does not show where a session
   sends its telemetry. `doctor` names sessions whose native telemetry never arrived; `/status` in a
   session names the managed settings that outrank local ones.
+- When a team collector receives nothing, `doctor` counts what each destination's filters withheld:
+  another project, another Claude account, or a session whose hooks did not run, as under
+  `claude --safe-mode`.
 - Receiver log: `~/Library/Logs/hatel/serve.log` on macOS, `journalctl --user -u hatel` on Linux.
