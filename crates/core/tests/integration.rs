@@ -2742,7 +2742,7 @@ fn retention_removes_pending_references_and_releases_queue_capacity() {
     let mut cfg = config_in(dir.path(), vec![]);
     cfg.export = Ok(export_config(
         dir.path(),
-        "[[export]]\nendpoint='http://company:4318'\nmode='raw'\nkinds=['prompt']\n",
+        "[[export]]\nendpoint='http://company:4318'\nmode='raw'\nsignals=[]\nkinds=['prompt']\n",
     ));
     let reg = build_registry(&cfg).unwrap();
     let mut env = make_envelope("prompt", Payload::new(), &reg, true).unwrap();

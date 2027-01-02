@@ -294,13 +294,13 @@ projects = ["/absolute/repository/path"]
 | 키 | 뜻 | 생략하면 |
 |---|---|---|
 | `mode` | Claude Code 신호를 보내는 방식입니다. `raw`는 받은 그대로, `enriched`는 프로젝트 이름을 더해 보냅니다 | 생략할 수 없음 |
-| `signals` | 보낼 Claude Code 신호: `metrics`, `logs`, `traces` | `metrics`, `logs` |
+| `signals` | 보낼 Claude Code 신호: `metrics`, `logs`, `traces`. 로컬 기록만 보내려면 `[]`로 적습니다 | 생략할 수 없음 |
 | `kinds` | 보낼 로컬 기록 | 보내지 않음 |
 | `projects`, `exclude_projects` | 보내거나 제외할 저장소의 경로나 이름 | 모든 저장소 |
 | `accounts` | 보낼 Claude 로그인 이메일. `kinds`와 함께 쓸 수 없습니다 | 모든 계정 |
 
 > [!WARNING]
-> `signals`는 원문을 보내므로 `redact`가 적용되지 않습니다. `signals`를 생략하면 지표와 로그를 모두 보냅니다. 로컬 기록만 보내려면 `signals = []`로 적습니다.
+> `signals`는 원문을 보내므로 `redact`가 적용되지 않습니다.
 
 - 추적(`traces`)은 저장하지 않습니다. 고른 목적지로 중계하며, 그런 목적지가 없으면 거부합니다(HTTP 501).
 - 로컬 기록은 응답이 유실되면 중복 전달될 수 있습니다. 수신 쪽에서 `record_id`로 구분합니다.
