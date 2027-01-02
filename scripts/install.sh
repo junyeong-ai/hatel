@@ -268,7 +268,7 @@ else
 fi
 
 echo
-echo "Claude Code sessions already open keep the MCP server (hatel mcp) they started with;"
-echo "reconnect it with /mcp → hatel → Reconnect to use this build (the conversation stays open)."
+echo "Claude Code sessions already open get this build's answers from hatel's MCP tools;"
+echo "/mcp → hatel → Reconnect shows them the tools and options it adds."
 echo "Check the wiring anytime: hatel doctor"
 exit "$rc"
