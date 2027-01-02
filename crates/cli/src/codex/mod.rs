@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime};
 use hatel_core::config::Retention;
 use hatel_core::jsonl::{self, FileId};
 use hatel_core::model::source_record_id;
-use hatel_core::sink::WRITE_BATCH;
+use hatel_core::sink::{WRITE_BATCH, ledger_file};
 use hatel_core::{
     Config, Envelope, Payload, ProjectRef, Registry, SqliteSink, make_envelope, resolve_project,
     resolve_removed_project,
@@ -73,12 +73,14 @@ fn is_zstd(path: &Path) -> bool {
 }
 
 /// Every file changed before `through` under `home` has been read to its end for the records of
-/// `kinds`. A build that records other Kinds reads the files from their start again.
+/// `kinds`, into `ledger`. A build that records other Kinds, or a receiver writing another ledger,
+/// reads the files from their start again.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReadThrough {
     home: PathBuf,
     kinds: Vec<String>,
+    ledger: Option<FileId>,
     through: SystemTime,
 }
 
@@ -87,7 +89,9 @@ impl ReadThrough {
         let text = std::fs::read(cfg.state_dir.join(READ_THROUGH)).ok()?;
         serde_json::from_slice::<Self>(&text)
             .ok()
-            .filter(|read| read.home == home && read.kinds == KINDS)
+            .filter(|read| {
+                read.home == home && read.kinds == KINDS && read.ledger == ledger_file(cfg)
+            })
             .map(|read| read.through)
     }
 
@@ -144,7 +148,7 @@ impl Coverage {
 
 /// How far one file has been read, and the thread its first line names.
 struct Progress {
-    file: Option<FileId>,
+    file: FileId,
     len: u64,
     modified: SystemTime,
     offset: u64,
@@ -229,6 +233,7 @@ impl Sessions {
         let read = ReadThrough {
             home: self.home.clone(),
             kinds: KINDS.map(String::from).into(),
+            ledger: ledger_file(&self.cfg),
             through: started,
         };
         read.save(&self.cfg)
@@ -999,6 +1004,25 @@ mod tests {
         assert_eq!(Coverage::of(&fixture.cfg, &fixture.home).unwrap().unread, 1);
         scan(&mut fixture.sessions());
         assert_eq!(ids(&fixture), ["1", "2", "3"]);
+    }
+
+    #[test]
+    fn a_new_ledger_is_given_the_sessions_an_earlier_one_was() {
+        let fixture = Fixture::new();
+        let text = meta(&fixture.home, json!("cli")) + &usage("thread", "resp_1");
+        std::fs::write(fixture.session_file("rollout.jsonl"), text).unwrap();
+        scan(&mut fixture.sessions());
+        assert!(
+            Coverage::of(&fixture.cfg, &fixture.home)
+                .unwrap()
+                .through
+                .is_some()
+        );
+
+        std::fs::rename(fixture.cfg.database(), fixture.dir.path().join("aside.db")).unwrap();
+        assert!(Coverage::of(&fixture.cfg, &fixture.home).unwrap().overdue());
+        scan(&mut fixture.sessions());
+        assert_eq!(fixture.stored(RESPONSE, "response_id").len(), 1);
     }
 
     #[test]
