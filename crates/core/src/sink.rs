@@ -92,12 +92,28 @@ pub fn build_sink(cfg: &Config, registry: &crate::Registry) -> SqliteSink {
     )
 }
 
-/// Which ledger file `cfg` names, or `None` before its first record. How far a source has been read
-/// holds only for the ledger its records went to, so a reader keeps this beside its position and
-/// starts over in another one.
-pub fn ledger_file(cfg: &Config) -> Option<crate::jsonl::FileId> {
-    let metadata = std::fs::metadata(cfg.database()).ok()?;
-    Some(crate::jsonl::FileId::of(&metadata))
+/// One ledger, told from any other at its path. How far a source has been read holds only for the
+/// ledger its records went to, so a reader keeps this beside its position and starts over in
+/// another one. A new ledger has a number of its own, since on Windows its file can look the same as
+/// the one moved away; a backup restored over a ledger has that ledger's number but is another file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LedgerId {
+    number: i32,
+    file: crate::jsonl::FileId,
+}
+
+impl LedgerId {
+    /// The ledger `cfg` names, or `None` where there is none yet.
+    pub fn of(cfg: &Config) -> Option<Self> {
+        let path = cfg.database();
+        let file = crate::jsonl::FileId::of(&std::fs::metadata(&path).ok()?);
+        let number = read(&path)
+            .ok()?
+            .pragma_query_value(None, "application_id", |row| row.get(0))
+            .ok()?;
+        Some(Self { number, file })
+    }
 }
 
 /// Whether a store this build can write: one [`read`] accepts, since the first write creates the
@@ -257,6 +273,8 @@ fn initialize(conn: &mut Connection) -> crate::Result<()> {
             tx.execute_batch(SCHEMA)?;
             tx.execute_batch(crate::outbox::SCHEMA)?;
             tx.pragma_update(None, "user_version", DATABASE_VERSION)?;
+            let number = uuid::Uuid::new_v4().as_fields().0.cast_signed();
+            tx.pragma_update(None, "application_id", number)?;
         }
         Layout::Current => {}
         Layout::Other(version) => return Err(unsupported(version)),

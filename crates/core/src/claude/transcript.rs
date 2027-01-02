@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::jsonl::{self, FileId};
 use crate::registry::Registry;
-use crate::sink::ledger_file;
+use crate::sink::LedgerId;
 use crate::{Config, Payload, ProjectRef, make_envelope};
 
 pub const KIND: &str = "claude.response";
@@ -139,7 +139,7 @@ pub fn read(
     let identity = FileId::of(&metadata);
     let positions = cfg.state_dir.join(POSITIONS);
     let start = Position::load(&positions, transcript)
-        .filter(|p| p.of(identity, ledger_file(cfg)) && p.offset <= metadata.len())
+        .filter(|p| p.of(identity, LedgerId::of(cfg)) && p.offset <= metadata.len())
         .map_or(0, |p| p.offset);
     if start == metadata.len() {
         return Ok(Read::default());
@@ -156,7 +156,7 @@ pub fn read(
         let position = Position {
             transcript: transcript.to_path_buf(),
             file: identity,
-            ledger: ledger_file(cfg),
+            ledger: LedgerId::of(cfg),
             offset,
         };
         position.save(&positions);
@@ -305,7 +305,7 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 struct Position {
     transcript: PathBuf,
     file: FileId,
-    ledger: Option<FileId>,
+    ledger: Option<LedgerId>,
     offset: u64,
 }
 
@@ -322,7 +322,7 @@ impl Position {
             .filter(|p| p.transcript == transcript)
     }
 
-    fn of(&self, file: FileId, ledger: Option<FileId>) -> bool {
+    fn of(&self, file: FileId, ledger: Option<LedgerId>) -> bool {
         self.file == file && self.ledger == ledger
     }
 
