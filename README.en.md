@@ -355,7 +355,7 @@ A variable applies only to the process that receives it. Set for hooks alone, it
 |---|---|
 | Data is missing | Run `hatel doctor`, or `hatel doctor --local` if you only record locally |
 | You changed the configuration | `hatel service --restart` |
-| You upgrade | Run the install command again, then choose `/mcp` → `hatel` → `Reconnect` in each open Claude Code. The conversation stays open |
+| You upgrade | Run the install command again. MCP calls from a Claude Code already open are answered by the new version too. New tools and options appear after `/mcp` → `hatel` → `Reconnect` |
 | You want delivery states | `hatel deliveries` for local records, `hatel doctor` for Claude Code signals |
 | You want the receiver’s log | `~/Library/Logs/hatel/serve.log` on macOS, `journalctl --user -u hatel` on Linux |
 | You back up the ledger | Use the [SQLite backup API](https://www.sqlite.org/backup.html) instead of copying the file |

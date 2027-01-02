@@ -195,9 +195,9 @@ enum Command {
         #[arg(long)]
         local: bool,
     },
-    /// Serve `report` / `kinds` / `doctor` / `deliveries` / `emit` / `emit_batch` as typed MCP
-    /// tools over stdio — the programmatic surface for agents (`claude mcp add hatel -- hatel mcp`).
-    /// Every tool returns exactly the JSON its CLI counterpart prints.
+    /// Serve every query and emit command as a typed MCP tool over stdio — the programmatic surface
+    /// for agents (`claude mcp add hatel -- hatel mcp`). Each tool returns exactly the JSON its CLI
+    /// counterpart prints.
     Mcp,
     /// List the registered Kinds (core + plugins).
     Kinds {
