@@ -1133,6 +1133,7 @@ mod tests {
             export: Ok(Default::default()),
         };
         let registry = Arc::new(build_registry(&cfg).unwrap());
+        std::fs::write(dir.join("config.toml"), "").unwrap();
         AppState {
             ingest_slots: Arc::new(Semaphore::new(MAX_INGEST_REQUESTS)),
             config_file: Some(dir.join("config.toml")),
@@ -1590,7 +1591,7 @@ mod tests {
             1,
             "a file that cannot be read deletes nothing"
         );
-        std::fs::remove_file(&config).unwrap();
+        std::fs::write(&config, "").unwrap();
         sweep(&st);
         assert!(
             cost::read_snapshot(dir.path()).unwrap().is_empty(),
