@@ -358,7 +358,7 @@ home = "/Users/me/.codex"
 | 업그레이드할 때 | 설치 명령을 다시 실행합니다. 열려 있는 Claude Code의 MCP 호출도 새 버전이 답합니다. 새로 생긴 도구나 옵션은 `/mcp` → `hatel` → `Reconnect` 뒤에 보입니다 |
 | 전달 상태를 볼 때 | 로컬 기록은 `hatel deliveries`, Claude Code 신호는 `hatel doctor`. 보내지 않은 묶음은 이유별로 셉니다 |
 | 수신기 로그를 볼 때 | macOS는 `~/Library/Logs/hatel/serve.log`, Linux는 `journalctl --user -u hatel` |
-| 원장을 백업할 때 | 파일을 복사하지 않고 [SQLite backup API](https://www.sqlite.org/backup.html)를 씁니다 |
+| 원장을 백업할 때 | 파일을 복사하지 않고 `sqlite3 -cmd '.timeout 10000' telemetry.db "VACUUM INTO '<새 파일>'"`을 실행합니다. `.backup`은 기록이 들어올 때마다 처음부터 다시 시작합니다 |
 | 새 원장으로 시작할 때 | `hatel service --remove`로 수신기를 멈추고 `telemetry.db`를 `-wal`, `-shm` 파일과 함께 옮긴 뒤 `hatel service`를 실행합니다. 종료 신호만 보내면 서비스가 수신기를 다시 띄웁니다. 보존 기간 안의 Codex 세션은 새 원장에 다시 기록되고, 세션 누적 비용(`cost_*.jsonl`)은 그대로 남습니다 |
 | 제거할 때 | `scripts/uninstall.sh`를 실행합니다. 수집한 데이터와 설정은 남습니다 |
 

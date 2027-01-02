@@ -358,7 +358,7 @@ A variable applies only to the process that receives it. Set for hooks alone, it
 | You upgrade | Run the install command again. MCP calls from a Claude Code already open are answered by the new version too. New tools and options appear after `/mcp` → `hatel` → `Reconnect` |
 | You want delivery states | `hatel deliveries` for local records, `hatel doctor` for Claude Code signals. Batches that were not sent are counted by reason |
 | You want the receiver’s log | `~/Library/Logs/hatel/serve.log` on macOS, `journalctl --user -u hatel` on Linux |
-| You back up the ledger | Use the [SQLite backup API](https://www.sqlite.org/backup.html) instead of copying the file |
+| You back up the ledger | Run `sqlite3 -cmd '.timeout 10000' telemetry.db "VACUUM INTO '<new file>'"` instead of copying the file. `.backup` starts over each time a record arrives |
 | You start a new ledger | Stop the receiver with `hatel service --remove`, move `telemetry.db` aside with its `-wal` and `-shm` files, then run `hatel service`. The service starts a receiver again if you only signal it. Codex sessions within retention are recorded into the new ledger again, and cumulative session costs (`cost_*.jsonl`) stay |
 | You uninstall | Run `scripts/uninstall.sh`. Collected data and configuration stay |
 

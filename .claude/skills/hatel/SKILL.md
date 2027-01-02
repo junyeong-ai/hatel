@@ -16,9 +16,10 @@ they do not: what cannot be undone, how to read an answer, and where a setting b
   hand: Claude Code runs it.
 - A shorter `retention_days` deletes older records once the receiver restarts. Say what it will
   delete before restarting.
-- Back up a live ledger with `sqlite3 telemetry.db ".backup <file>"`, never by copying its files. To
-  start a new one, stop the receiver with `hatel service --remove`, since the service starts a killed
-  one again, move `telemetry.db` aside with its `-wal` and `-shm` files, then run `hatel service`.
+- Back up a live ledger with `sqlite3 -cmd '.timeout 10000' telemetry.db "VACUUM INTO '<file>'"`, never
+  by copying its files: `.backup` starts over whenever a record arrives. To start a new one, stop
+  the receiver with `hatel service --remove`, since the service starts a killed one again, move
+  `telemetry.db` aside with its `-wal` and `-shm` files, then run `hatel service`.
 - A destination's `signals` sends Claude Code's native bodies as they are: `redact` does not apply
   to them. Show the user the `signals`, `kinds` and project or account filter before adding or
   inserting an `[[export]]`.
