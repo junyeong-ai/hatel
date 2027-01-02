@@ -113,9 +113,9 @@ pub fn run(scope: Scope, print: bool, remove: bool, dry_run: bool) -> i32 {
         }
     };
 
-    let elsewhere = cs::sent_elsewhere(&cs::effective_env(&cs::scope_files(), cs::process_env()));
+    let env = cs::effective_env(&cs::scope_files(), cs::process_env());
     let rep = if matches!(scope, Scope::User) {
-        cs::wire(&mut settings, &hook_cmd, &events, &elsewhere)
+        cs::wire(&mut settings, &hook_cmd, &events, &env)
     } else {
         cs::wire_hooks(&mut settings, &hook_cmd, &events)
     };
@@ -136,7 +136,7 @@ pub fn run(scope: Scope, print: bool, remove: bool, dry_run: bool) -> i32 {
     }
     if !rep.env_withheld.is_empty() {
         let withheld = rep.env_withheld.join(", ");
-        for (signal, endpoint) in &elsewhere {
+        for (signal, endpoint) in cs::sent_elsewhere(&env) {
             eprintln!("  ⚠ {} go to {endpoint}, not to hatel", signal.as_str());
         }
         eprintln!(

@@ -101,6 +101,13 @@ pub fn is_local_receiver(endpoint: &str) -> bool {
     })
 }
 
+/// Whether an OTLP URL addresses the receiver `wire` points Claude Code at, and not one on another
+/// port.
+fn is_default_receiver(endpoint: &str) -> bool {
+    let port = |endpoint| reqwest::Url::parse(endpoint).ok()?.port_or_known_default();
+    is_local_receiver(endpoint) && port(endpoint) == port(DEFAULT_ENDPOINT)
+}
+
 pub fn process_env() -> impl Iterator<Item = (String, String)> {
     std::env::vars_os()
         .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
@@ -904,16 +911,17 @@ impl WireReport {
 /// Non-destructive by construction: env keys are only *added* when absent (an existing value
 /// that differs — e.g. an endpoint repointed at a corporate collector — is reported, never
 /// overwritten), and each event's hook is *appended* only when our hook isn't already present,
-/// so a user's own hooks survive and a second run is a no-op. A key governing a signal in
-/// `elsewhere` ([`sent_elsewhere`]) is not added: what another collector receives is the user's to
-/// decide.
+/// so a user's own hooks survive and a second run is a no-op. What another collector receives is
+/// the user's to decide, and `effective` ([`effective_env`]) says what that is: a key governing a
+/// signal [`sent_elsewhere`] is not added, and an endpoint another scope or the shell sets is
+/// reported as if this file held it, since one added here would outrank the shell's.
 pub fn wire(
     settings: &mut Value,
     hook_cmd: &str,
     events: &[&'static str],
-    elsewhere: &BTreeMap<OtlpSignal, String>,
+    effective: &Env,
 ) -> WireReport {
-    wire_settings(settings, hook_cmd, events, Some(elsewhere))
+    wire_settings(settings, hook_cmd, events, Some(effective))
 }
 
 pub fn wire_hooks(settings: &mut Value, hook_cmd: &str, events: &[&'static str]) -> WireReport {
@@ -924,7 +932,7 @@ fn wire_settings(
     settings: &mut Value,
     hook_cmd: &str,
     events: &[&'static str],
-    telemetry: Option<&BTreeMap<OtlpSignal, String>>,
+    telemetry: Option<&Env>,
 ) -> WireReport {
     let mut rep = WireReport::default();
     let Some(obj) = settings.as_object_mut() else {
@@ -933,7 +941,12 @@ fn wire_settings(
         return rep;
     };
 
-    if let Some(elsewhere) = telemetry {
+    if let Some(effective) = telemetry {
+        let elsewhere = sent_elsewhere(effective);
+        let endpoint = effective
+            .get("OTEL_EXPORTER_OTLP_ENDPOINT")
+            .map(|(endpoint, _)| endpoint)
+            .filter(|endpoint| !is_default_receiver(endpoint));
         match obj.entry("env").or_insert_with(|| json!({})) {
             Value::Object(env) => {
                 for TelemetryVariable {
@@ -954,6 +967,11 @@ fn wire_settings(
                         Some(existing) => rep.env_conflicts.push((k, existing.to_string())),
                         None if governs.iter().any(|s| elsewhere.contains_key(s)) => {
                             rep.env_withheld.push(k)
+                        }
+                        None if k == "OTEL_EXPORTER_OTLP_ENDPOINT"
+                            && let Some(endpoint) = endpoint =>
+                        {
+                            rep.env_conflicts.push((k, json!(endpoint).to_string()))
                         }
                         None => {
                             env.insert(k.to_string(), json!(v));
@@ -1128,7 +1146,7 @@ mod tests {
 
     /// [`super::wire`] where no signal goes to another collector.
     fn wire(settings: &mut Value, hook_cmd: &str, events: &[&'static str]) -> WireReport {
-        super::wire(settings, hook_cmd, events, &BTreeMap::new())
+        super::wire(settings, hook_cmd, events, &Env::new())
     }
 
     #[test]
@@ -1137,7 +1155,7 @@ mod tests {
         let wired = |env: Value| {
             let mut settings = json!({ "env": env });
             let env = effective_env(&[scope("user", settings.clone())], []);
-            let report = super::wire(&mut settings, CMD, &EVENTS, &sent_elsewhere(&env));
+            let report = super::wire(&mut settings, CMD, &EVENTS, &env);
             (report.env_withheld, report.events_added.len())
         };
         assert_eq!(
@@ -1159,6 +1177,22 @@ mod tests {
         assert!(split.contains(&"OTEL_LOGS_EXPORTER"));
         assert!(!split.contains(&"OTEL_METRICS_EXPORTER"));
         assert!(wired(json!({})).0.is_empty());
+    }
+
+    #[test]
+    fn wiring_keeps_the_endpoint_the_shell_sets() {
+        let wired = |endpoint: &str| {
+            let shell = [("OTEL_EXPORTER_OTLP_ENDPOINT".into(), endpoint.into())];
+            let mut settings = json!({});
+            super::wire(&mut settings, CMD, &EVENTS, &effective_env(&[], shell));
+            settings["env"].clone()
+        };
+        assert_eq!(wired("https://collector.example.com"), json!({}));
+        assert!(wired("http://127.0.0.1:9999")["OTEL_EXPORTER_OTLP_ENDPOINT"].is_null());
+        assert_eq!(
+            wired("http://localhost:4318")["OTEL_EXPORTER_OTLP_ENDPOINT"],
+            DEFAULT_ENDPOINT
+        );
     }
 
     const CMD: &str = "/usr/local/bin/hatel-hook";
