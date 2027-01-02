@@ -287,18 +287,16 @@ impl ExportConfig {
                      without `accounts`"
                 )));
             }
-            let signals = match raw.signals {
-                None => default_signals(),
-                Some(names) => names
-                    .iter()
-                    .map(|name| OtlpSignal::parse(name))
-                    .collect::<Option<_>>()
-                    .ok_or_else(|| {
-                        Error::InvalidExport(format!(
-                            "export endpoint {endpoint:?}: signals must name metrics, logs or traces"
-                        ))
-                    })?,
-            };
+            let signals: BTreeSet<OtlpSignal> = raw
+                .signals
+                .iter()
+                .map(|name| OtlpSignal::parse(name))
+                .collect::<Option<_>>()
+                .ok_or_else(|| {
+                    Error::InvalidExport(format!(
+                        "export endpoint {endpoint:?}: signals must name metrics, logs or traces"
+                    ))
+                })?;
             if raw
                 .kinds
                 .iter()
@@ -392,12 +390,11 @@ impl ExportConfig {
                 ExportTargetRaw {
                     endpoint: t.endpoint.clone(),
                     mode: t.mode.as_str().to_string(),
-                    signals: (t.signals != default_signals()).then(|| {
-                        t.signals
-                            .iter()
-                            .map(|signal| signal.as_str().to_string())
-                            .collect()
-                    }),
+                    signals: t
+                        .signals
+                        .iter()
+                        .map(|signal| signal.as_str().to_string())
+                        .collect(),
                     kinds: t.kinds.clone(),
                     retry_attempts: (t.retry_attempts != 8).then_some(t.retry_attempts),
                     queue_days: (t.queue_days != 7).then_some(t.queue_days),
@@ -411,12 +408,6 @@ impl ExportConfig {
             })
             .collect()
     }
-}
-
-/// What an `[[export]]` without `signals` takes. Traces are opt-in, so a destination written
-/// before hatel relayed them does not start receiving a signal it never selected.
-pub fn default_signals() -> BTreeSet<OtlpSignal> {
-    [OtlpSignal::Metrics, OtlpSignal::Logs].into()
 }
 
 impl ExportTarget {
@@ -536,7 +527,7 @@ mod tests {
         cfg.upsert(ExportTarget {
             endpoint: "http://corp:4318".into(),
             mode: ExportMode::Enriched,
-            signals: crate::export::default_signals(),
+            signals: [OtlpSignal::Metrics, OtlpSignal::Logs].into(),
             kinds: Default::default(),
             retry_attempts: 8,
             queue_days: 7,
@@ -563,11 +554,13 @@ mod tests {
             [[export]]
             endpoint = "http://corp:4318"
             mode = "enriched"
+            signals = ["metrics"]
             headers = { authorization = "tok" }
 
             [[export]]
             endpoint = "http://archive:4318"
             mode = "raw"
+            signals = ["metrics"]
             timeout_ms = 2000
             "#,
         )
@@ -587,21 +580,23 @@ mod tests {
 
     #[test]
     fn unknown_mode_is_a_hard_error() {
-        let err = parse("[[export]]\nendpoint = \"http://x:4318\"\nmode = \"tee\"\n");
+        let err = parse(
+            "[[export]]\nendpoint = \"http://x:4318\"\nmode = \"tee\"\nsignals = [\"metrics\"]\n",
+        );
         assert!(matches!(err, Err(Error::InvalidExport(_))));
     }
 
     #[test]
     fn empty_endpoint_is_a_hard_error() {
-        let err = parse("[[export]]\nendpoint = \"\"\nmode = \"raw\"\n");
+        let err = parse("[[export]]\nendpoint = \"\"\nmode = \"raw\"\nsignals = [\"metrics\"]\n");
         assert!(matches!(err, Err(Error::InvalidExport(_))));
     }
 
     #[test]
     fn duplicate_endpoint_is_rejected_to_prevent_double_count() {
         let err = parse(
-            "[[export]]\nendpoint = \"http://x:4318\"\nmode = \"raw\"\n\
-             [[export]]\nendpoint = \"http://x:4318\"\nmode = \"enriched\"\n",
+            "[[export]]\nendpoint = \"http://x:4318\"\nmode = \"raw\"\nsignals = [\"metrics\"]\n\
+             [[export]]\nendpoint = \"http://x:4318\"\nmode = \"enriched\"\nsignals = [\"metrics\"]\n",
         );
         assert!(matches!(err, Err(Error::InvalidExport(_))));
     }
@@ -610,12 +605,15 @@ mod tests {
     fn trailing_slash_does_not_evade_duplicate_detection() {
         // `http://x:4318` and `http://x:4318/` resolve to the same destination — they must dedup.
         let err = parse(
-            "[[export]]\nendpoint = \"http://x:4318\"\nmode = \"raw\"\n\
-             [[export]]\nendpoint = \"http://x:4318/\"\nmode = \"enriched\"\n",
+            "[[export]]\nendpoint = \"http://x:4318\"\nmode = \"raw\"\nsignals = [\"metrics\"]\n\
+             [[export]]\nendpoint = \"http://x:4318/\"\nmode = \"enriched\"\nsignals = [\"metrics\"]\n",
         );
         assert!(matches!(err, Err(Error::InvalidExport(_))));
         // and a single normalized endpoint is stored without the trailing slash
-        let cfg = parse("[[export]]\nendpoint = \"http://x:4318/\"\nmode = \"raw\"\n").unwrap();
+        let cfg = parse(
+            "[[export]]\nendpoint = \"http://x:4318/\"\nmode = \"raw\"\nsignals = [\"metrics\"]\n",
+        )
+        .unwrap();
         assert_eq!(cfg.targets[0].endpoint, "http://x:4318");
     }
 
@@ -633,7 +631,7 @@ mod tests {
         cfg.upsert(ExportTarget {
             endpoint: "http://x:4318".into(),
             mode: ExportMode::Raw,
-            signals: crate::export::default_signals(),
+            signals: [OtlpSignal::Metrics, OtlpSignal::Logs].into(),
             kinds: Default::default(),
             retry_attempts: 8,
             queue_days: 7,
@@ -646,7 +644,7 @@ mod tests {
         cfg.upsert(ExportTarget {
             endpoint: "http://x:4318".into(),
             mode: ExportMode::Enriched,
-            signals: crate::export::default_signals(),
+            signals: [OtlpSignal::Metrics, OtlpSignal::Logs].into(),
             kinds: Default::default(),
             retry_attempts: 8,
             queue_days: 7,
@@ -666,7 +664,7 @@ mod tests {
         cfg.upsert(ExportTarget {
             endpoint: "http://corp:4318".into(),
             mode: ExportMode::Enriched,
-            signals: crate::export::default_signals(),
+            signals: [OtlpSignal::Metrics, OtlpSignal::Logs].into(),
             kinds: Default::default(),
             retry_attempts: 8,
             queue_days: 7,
@@ -688,7 +686,7 @@ mod tests {
     #[test]
     fn allow_list_round_trips_and_filters() {
         let cfg = parse(
-            "[[export]]\nendpoint = \"http://corp:4318\"\nmode = \"enriched\"\n\
+            "[[export]]\nendpoint = \"http://corp:4318\"\nmode = \"enriched\"\nsignals = [\"metrics\"]\n\
              projects = [\"work-a\", \"work-b\"]\n",
         )
         .unwrap();
@@ -704,7 +702,7 @@ mod tests {
     #[test]
     fn exclude_list_forwards_all_but_named() {
         let cfg = parse(
-            "[[export]]\nendpoint = \"http://corp:4318\"\nmode = \"raw\"\n\
+            "[[export]]\nendpoint = \"http://corp:4318\"\nmode = \"raw\"\nsignals = [\"metrics\"]\n\
              exclude_projects = [\"personal\"]\n",
         )
         .unwrap();
@@ -720,7 +718,7 @@ mod tests {
         // Two repos can share a basename; a path entry disambiguates by the unique key while a
         // bare label still matches every project with that basename.
         let cfg = parse(
-            "[[export]]\nendpoint = \"http://corp:4318\"\nmode = \"enriched\"\n\
+            "[[export]]\nendpoint = \"http://corp:4318\"\nmode = \"enriched\"\nsignals = [\"metrics\"]\n\
              projects = [\"/Users/me/work/api\"]\n",
         )
         .unwrap();
@@ -735,7 +733,7 @@ mod tests {
         // `project` (singular) would otherwise deserialize to an empty allow-list → forward
         // everything, silently defeating the filter. An unknown key must fail loud.
         let err = parse(
-            "[[export]]\nendpoint = \"http://corp:4318\"\nmode = \"raw\"\nproject = [\"work\"]\n",
+            "[[export]]\nendpoint = \"http://corp:4318\"\nmode = \"raw\"\nsignals = [\"metrics\"]\nproject = [\"work\"]\n",
         );
         assert!(matches!(err, Err(Error::ConfigParse { .. })));
     }
@@ -744,7 +742,9 @@ mod tests {
     fn a_misspelled_top_level_export_key_is_rejected_not_silently_off() {
         // `[[exports]]` (plural) or any stray top-level key would otherwise leave `export` empty —
         // silently disabling forwarding the operator asked for. The whole file must fail loud.
-        let err = parse("[[exports]]\nendpoint = \"http://corp:4318\"\nmode = \"raw\"\n");
+        let err = parse(
+            "[[exports]]\nendpoint = \"http://corp:4318\"\nmode = \"raw\"\nsignals = [\"metrics\"]\n",
+        );
         assert!(matches!(err, Err(Error::ConfigParse { .. })));
     }
 
@@ -754,7 +754,7 @@ mod tests {
         // is a config mistake. Both an empty allow-list and an empty exclude-list are rejected.
         for key in ["projects", "exclude_projects", "accounts"] {
             let err = parse(&format!(
-                "[[export]]\nendpoint = \"http://x:4318\"\nmode = \"raw\"\n{key} = []\n"
+                "[[export]]\nendpoint = \"http://x:4318\"\nmode = \"raw\"\nsignals = [\"metrics\"]\n{key} = []\n"
             ));
             assert!(
                 matches!(err, Err(Error::InvalidExport(_))),
@@ -769,7 +769,7 @@ mod tests {
         // instead of carrying an entry that could only match a broken, label-less record.
         for entry in ["\"\"", "\"  \""] {
             let err = parse(&format!(
-                "[[export]]\nendpoint = \"http://x:4318\"\nmode = \"raw\"\nprojects = [{entry}]\n"
+                "[[export]]\nendpoint = \"http://x:4318\"\nmode = \"raw\"\nsignals = [\"metrics\"]\nprojects = [{entry}]\n"
             ));
             assert!(
                 matches!(err, Err(Error::InvalidExport(_))),
@@ -781,7 +781,7 @@ mod tests {
     #[test]
     fn an_account_allow_list_matches_sign_in_emails_ignoring_case() {
         let cfg = parse(
-            "[[export]]\nendpoint = \"http://corp:4318\"\nmode = \"raw\"\n\
+            "[[export]]\nendpoint = \"http://corp:4318\"\nmode = \"raw\"\nsignals = [\"metrics\"]\n\
              accounts = [\"Me@Company.example\"]\n",
         )
         .unwrap();
@@ -803,7 +803,7 @@ mod tests {
             "accounts = [\"me@company.example\"]\nkinds = [\"check\"]",
         ] {
             let err = parse(&format!(
-                "[[export]]\nendpoint = \"http://x:4318\"\nmode = \"raw\"\n{entry}\n"
+                "[[export]]\nendpoint = \"http://x:4318\"\nmode = \"raw\"\nsignals = [\"metrics\"]\n{entry}\n"
             ));
             assert!(matches!(err, Err(Error::InvalidExport(_))), "{entry}");
         }
@@ -812,7 +812,7 @@ mod tests {
     #[test]
     fn allow_and_exclude_together_is_rejected() {
         let err = parse(
-            "[[export]]\nendpoint = \"http://corp:4318\"\nmode = \"raw\"\n\
+            "[[export]]\nendpoint = \"http://corp:4318\"\nmode = \"raw\"\nsignals = [\"metrics\"]\n\
              projects = [\"a\"]\nexclude_projects = [\"b\"]\n",
         );
         assert!(matches!(err, Err(Error::InvalidExport(_))));
@@ -820,7 +820,7 @@ mod tests {
 
     #[test]
     fn no_filter_is_all_and_allows_everything() {
-        let cfg = parse("[[export]]\nendpoint = \"http://corp:4318\"\nmode = \"raw\"\n").unwrap();
+        let cfg = parse("[[export]]\nendpoint = \"http://corp:4318\"\nmode = \"raw\"\nsignals = [\"metrics\"]\n").unwrap();
         let f = &cfg.targets[0].projects;
         assert_eq!(*f, ProjectFilter::All);
         assert!(!f.is_filtered());
@@ -855,7 +855,7 @@ mod tests {
         ] {
             assert!(
                 parse(&format!(
-                    "[[export]]\nendpoint='https://company'\nmode='raw'\n{entry}\n"
+                    "[[export]]\nendpoint='https://company'\nmode='raw'\nsignals=['metrics']\n{entry}\n"
                 ))
                 .is_err(),
                 "{entry}"
@@ -867,7 +867,12 @@ mod tests {
             "https://company?token=secret",
             "relative",
         ] {
-            assert!(parse(&format!("[[export]]\nendpoint={endpoint:?}\nmode='raw'\n")).is_err());
+            assert!(
+                parse(&format!(
+                    "[[export]]\nendpoint={endpoint:?}\nmode='raw'\nsignals=['metrics']\n"
+                ))
+                .is_err()
+            );
         }
     }
 }

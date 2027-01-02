@@ -782,7 +782,7 @@ mod tests {
             routes: vec![Route {
                 tx,
                 queued_bytes: Arc::new(AtomicUsize::new(0)),
-                signals: hatel_core::export::default_signals(),
+                signals: [OtlpSignal::Metrics, OtlpSignal::Logs].into(),
             }],
             tallies: Arc::default(),
             shutdown: Arc::new(Notify::new()),
@@ -951,7 +951,7 @@ mod tests {
         let target = ExportTarget {
             endpoint: format!("http://{addr}"),
             mode: ExportMode::Raw,
-            signals: hatel_core::export::default_signals(),
+            signals: [OtlpSignal::Metrics, OtlpSignal::Logs].into(),
             kinds: Default::default(),
             retry_attempts: 8,
             queue_days: 7,
@@ -1014,7 +1014,7 @@ mod tests {
         let target = ExportTarget {
             endpoint: format!("http://{addr}"),
             mode: ExportMode::Raw,
-            signals: hatel_core::export::default_signals(),
+            signals: [OtlpSignal::Metrics, OtlpSignal::Logs].into(),
             kinds: Default::default(),
             retry_attempts: 8,
             queue_days: 7,
@@ -1055,7 +1055,7 @@ mod tests {
         let target = ExportTarget {
             endpoint: format!("http://{addr}"),
             mode: ExportMode::Raw,
-            signals: hatel_core::export::default_signals(),
+            signals: [OtlpSignal::Metrics, OtlpSignal::Logs].into(),
             kinds: Default::default(),
             retry_attempts: 8,
             queue_days: 7,
@@ -1108,7 +1108,7 @@ mod tests {
         let target = ExportTarget {
             endpoint: format!("http://{addr}"),
             mode: ExportMode::Raw,
-            signals: hatel_core::export::default_signals(),
+            signals: [OtlpSignal::Metrics, OtlpSignal::Logs].into(),
             kinds: Default::default(),
             retry_attempts: 8,
             queue_days: 7,
@@ -1169,7 +1169,7 @@ mod tests {
         let target = ExportTarget {
             endpoint: "http://127.0.0.1:9".to_string(), // never contacted
             mode: ExportMode::Raw,
-            signals: hatel_core::export::default_signals(),
+            signals: [OtlpSignal::Metrics, OtlpSignal::Logs].into(),
             kinds: Default::default(),
             retry_attempts: 8,
             queue_days: 7,
@@ -1214,7 +1214,7 @@ mod tests {
         let target = ExportTarget {
             endpoint: endpoint.clone(),
             mode: ExportMode::Raw,
-            signals: hatel_core::export::default_signals(),
+            signals: [OtlpSignal::Metrics, OtlpSignal::Logs].into(),
             kinds: Default::default(),
             retry_attempts: 8,
             queue_days: 7,
@@ -1259,7 +1259,7 @@ mod tests {
         let target = ExportTarget {
             endpoint: "http://127.0.0.1:9".to_string(),
             mode: ExportMode::Raw,
-            signals: hatel_core::export::default_signals(),
+            signals: [OtlpSignal::Metrics, OtlpSignal::Logs].into(),
             kinds: Default::default(),
             retry_attempts: 8,
             queue_days: 7,
@@ -1326,7 +1326,7 @@ mod tests {
         let target = ExportTarget {
             endpoint: format!("http://{addr}"),
             mode: ExportMode::Enriched,
-            signals: hatel_core::export::default_signals(),
+            signals: [OtlpSignal::Metrics, OtlpSignal::Logs].into(),
             kinds: Default::default(),
             retry_attempts: 8,
             queue_days: 7,
@@ -1427,7 +1427,7 @@ mod tests {
             &path,
             format!(
                 "[[export]]\nendpoint='http://{traced}'\nmode='enriched'\nsignals=['traces']\nprojects=['alpha']\n\
-                 [[export]]\nendpoint='http://{untraced}'\nmode='raw'\n"
+                 [[export]]\nendpoint='http://{untraced}'\nmode='raw'\nsignals=['metrics','logs']\n"
             ),
         )
         .unwrap();

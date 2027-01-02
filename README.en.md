@@ -294,13 +294,13 @@ projects = ["/absolute/repository/path"]
 | Key | Meaning | When omitted |
 |---|---|---|
 | `mode` | How Claude Code signals are sent: `raw` as received, `enriched` with the project name added | Required |
-| `signals` | Claude Code signals to send: `metrics`, `logs`, `traces` | `metrics`, `logs` |
+| `signals` | Claude Code signals to send: `metrics`, `logs`, `traces`. To send local records alone, write `[]` | Required |
 | `kinds` | Local records to send | None sent |
 | `projects`, `exclude_projects` | Paths or names of repositories to send or leave out | Every repository |
 | `accounts` | Claude sign-in emails to send. Cannot be combined with `kinds` | Every account |
 
 > [!WARNING]
-> `signals` sends original bodies, so `redact` does not apply to them. Omitting `signals` sends both metrics and logs. To send local records alone, write `signals = []`.
+> `signals` sends original bodies, so `redact` does not apply to them.
 
 - Traces (`traces`) are never stored. They are relayed to the destinations that list them and refused (HTTP 501) when none does.
 - A lost acknowledgement can deliver a local record twice. Tell copies apart by `record_id` on the receiving side.

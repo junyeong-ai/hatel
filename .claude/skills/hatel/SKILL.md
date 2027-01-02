@@ -20,8 +20,8 @@ they do not: what cannot be undone, how to read an answer, and where a setting b
   start a new one, stop the receiver with `hatel service --remove`, since the service starts a killed
   one again, move `telemetry.db` aside with its `-wal` and `-shm` files, then run `hatel service`.
 - A destination's `signals` sends Claude Code's native bodies as they are: `redact` does not apply
-  to them, and leaving `signals` out means metrics and logs. Show the user the `signals`, `kinds`
-  and project or account filter before adding or inserting an `[[export]]`.
+  to them. Show the user the `signals`, `kinds` and project or account filter before adding or
+  inserting an `[[export]]`.
 - Records hold repository paths and identifiers, and a hashed field is a pseudonym, not anonymous.
   Do not paste raw records into an external service.
 

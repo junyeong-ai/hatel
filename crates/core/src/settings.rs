@@ -140,17 +140,17 @@ fn days<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<i64, D::Error> {
     Ok(days)
 }
 
-/// One `[[export]]` entry exactly as the file spells it, before validation. `Option` on the filter
-/// lists distinguishes absent (no filter) from an explicit empty list, which
-/// [`crate::ExportConfig`] rejects. `headers` is a sub-table, so it is declared last — TOML
-/// requires a table's keys to follow every scalar of its parent.
+/// One `[[export]]` entry exactly as the file spells it, before validation. `signals` has no
+/// default: native bodies leave unredacted, so the file names each signal a destination takes, and
+/// `[]` for none. `Option` on the filter lists distinguishes absent (no filter) from an explicit
+/// empty list, which [`crate::ExportConfig`] rejects. `headers` is a sub-table, so it is declared
+/// last — TOML requires a table's keys to follow every scalar of its parent.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExportTargetRaw {
     pub endpoint: String,
     pub mode: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub signals: Option<BTreeSet<String>>,
+    pub signals: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub kinds: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -408,7 +408,7 @@ mod tests {
              [storage]\nstate_dir = \"/s\"\nretention_days = 30\nrotate_bytes = 1024\n\
              [storage.kinds.\"claude.hook\"]\nretention_days = 7\n\
              [codex]\nhome = \"/u/.codex\"\n\
-             [[export]]\nendpoint = \"http://h:4318\"\nmode = \"enriched\"\ntimeout_ms = 900\n\
+             [[export]]\nendpoint = \"http://h:4318\"\nmode = \"enriched\"\nsignals = [\"metrics\"]\ntimeout_ms = 900\n\
              [export.headers]\nauthorization = \"t\"\n",
             Path::new("/c/config.toml"),
         )
