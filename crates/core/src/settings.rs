@@ -17,8 +17,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::config::MAX_RETENTION_DAYS;
 use crate::{Error, Result};
 
-/// The parsed configuration file. An absent file is `default()` — running without one is the
-/// normal case, not an error.
+/// The parsed configuration file. Running without one is the normal case, so none at the default
+/// location is `default()`; one missing where `HATEL_CONFIG` names it is an error.
 ///
 /// Fields hold the file's own spelling, never a derived form: writing the file back is how one
 /// section is edited, so a value that arrived relative must leave relative, or each rewrite would
@@ -179,18 +179,23 @@ impl Settings {
     }
 
     fn path_given(hatel_config: Option<std::ffi::OsString>) -> Option<PathBuf> {
-        if let Some(p) = hatel_config.filter(|s| !s.is_empty()) {
-            return Some(absolute(PathBuf::from(p)));
+        match hatel_config.filter(|s| !s.is_empty()) {
+            Some(p) => Some(absolute(PathBuf::from(p))),
+            None => Self::default_path(),
         }
+    }
+
+    fn default_path() -> Option<PathBuf> {
         use etcetera::BaseStrategy as _;
         etcetera::choose_base_strategy()
             .ok()
             .map(|s| s.config_dir().join("hatel").join("config.toml"))
     }
 
-    /// Read and parse the file at [`Settings::path`]. A missing file yields the default; a
-    /// present-but-broken one is a hard error, so a misconfiguration fails fast rather than silently
-    /// dropping a section the operator wrote.
+    /// Read and parse the file at [`Settings::path`]. A broken file is a hard error, so a
+    /// misconfiguration fails fast rather than silently dropping a section the operator wrote, and
+    /// so is a missing one that was named: its defaults include the default store, where records
+    /// meant for another would stay, since no command deletes one.
     pub fn load() -> Result<Settings> {
         Self::path().map_or_else(|| Ok(Settings::default()), |path| Self::read(&path))
     }
@@ -199,7 +204,17 @@ impl Settings {
     pub fn read(path: &Path) -> Result<Settings> {
         let text = match std::fs::read_to_string(path) {
             Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Settings::default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return if Self::default_path().as_deref() == Some(path) {
+                    Ok(Settings::default())
+                } else {
+                    Err(Error::Io(format!(
+                        "no configuration file at {}; create it (an empty one takes every \
+                         default) or unset HATEL_CONFIG",
+                        path.display()
+                    )))
+                };
+            }
             Err(e) => return Err(Error::Io(format!("read config {}: {e}", path.display()))),
         };
         Self::parse(&text, path)
@@ -337,6 +352,12 @@ mod tests {
             Settings::path_given(Some("cfg/config.toml".into())),
             Some(std::env::current_dir().unwrap().join("cfg/config.toml"))
         );
+    }
+
+    #[test]
+    fn a_configuration_file_missing_where_it_was_named_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(Settings::read(&dir.path().join("config.toml")).is_err());
     }
 
     #[test]

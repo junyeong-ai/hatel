@@ -340,7 +340,7 @@ A variable applies only to the process that receives it. Set for hooks alone, it
 
 | Variable | Purpose |
 |---|---|
-| `HATEL_CONFIG` | Selects the configuration file |
+| `HATEL_CONFIG` | Selects the configuration file. Commands fail when that file is missing |
 | `HATEL_PLUGINS` | Replaces the plugin list (separated by `:` on Unix, `;` on Windows) |
 | `HATEL_STATE_DIR`, `HATEL_RETENTION_DAYS`, `HATEL_ROTATE_BYTES` | Replace `[storage]` values |
 | `HATEL_DISABLED=1` | Turns local recording off |

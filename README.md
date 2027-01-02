@@ -340,7 +340,7 @@ home = "/Users/me/.codex"
 
 | 변수 | 용도 |
 |---|---|
-| `HATEL_CONFIG` | 설정 파일 선택 |
+| `HATEL_CONFIG` | 설정 파일 선택. 그 파일이 없으면 명령이 실패합니다 |
 | `HATEL_PLUGINS` | 플러그인 목록 대체 (Unix는 `:`, Windows는 `;`로 구분) |
 | `HATEL_STATE_DIR`, `HATEL_RETENTION_DAYS`, `HATEL_ROTATE_BYTES` | `[storage]` 값 대체 |
 | `HATEL_DISABLED=1` | 로컬 기록 끄기 |
