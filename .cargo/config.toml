@@ -2,3 +2,7 @@
 # A report aggregates its Kinds at once, each over its own connection. SQLite otherwise counts every
 # allocation in the process under one mutex, and those threads wait on it for a total nothing reads.
 LIBSQLITE3_FLAGS = "-DSQLITE_DEFAULT_MEMSTATUS=0"
+
+[registry]
+# The cooldown `dependabot.yml` sets, held for a `cargo update` run by hand too.
+global-min-publish-age = "1 day"
