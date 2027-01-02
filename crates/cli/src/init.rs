@@ -2,7 +2,8 @@
 //! non-destructive and idempotent (see `claude_settings::wire`): it adds the telemetry `env`
 //! and the lifecycle hooks without touching a user's existing hooks or an endpoint they've
 //! repointed elsewhere, so it is safe to re-run. `--print` emits the block for managed/org
-//! settings instead of writing.
+//! settings instead of writing, and `--dry-run` reports the change to this machine's file without
+//! making it.
 
 use std::collections::BTreeSet;
 use std::io::Write as _;
@@ -58,7 +59,7 @@ impl InsertMode {
     }
 }
 
-pub fn run(scope: Scope, print: bool, remove: bool) -> i32 {
+pub fn run(scope: Scope, print: bool, remove: bool, dry_run: bool) -> i32 {
     let hook_cmd = cs::hook_command();
     // One resolution per run, so every wiring decision below is taken against the same registry.
     let registry = cs::registry_for_wiring(&hatel_core::Config::load_resilient());
@@ -84,7 +85,7 @@ pub fn run(scope: Scope, print: bool, remove: bool) -> i32 {
     };
 
     if remove {
-        return remove_wiring(&path, scope);
+        return remove_wiring(&path, scope, dry_run);
     }
 
     // Start from the existing file, or an empty object if absent. Refuse to write over a file
@@ -112,8 +113,9 @@ pub fn run(scope: Scope, print: bool, remove: bool) -> i32 {
         }
     };
 
+    let elsewhere = cs::sent_elsewhere(&cs::effective_env(&cs::scope_files(), cs::process_env()));
     let rep = if matches!(scope, Scope::User) {
-        cs::wire(&mut settings, &hook_cmd, &events)
+        cs::wire(&mut settings, &hook_cmd, &events, &elsewhere)
     } else {
         cs::wire_hooks(&mut settings, &hook_cmd, &events)
     };
@@ -130,6 +132,16 @@ pub fn run(scope: Scope, print: bool, remove: bool) -> i32 {
     for (k, existing) in &rep.env_blocked {
         eprintln!(
             "  ✗ {k}={existing} keeps native telemetry off — left as-is; set it to the collector value to capture cost/tokens"
+        );
+    }
+    if !rep.env_withheld.is_empty() {
+        let withheld = rep.env_withheld.join(", ");
+        for (signal, endpoint) in &elsewhere {
+            eprintln!("  ⚠ {} go to {endpoint}, not to hatel", signal.as_str());
+        }
+        eprintln!(
+            "  ⚠ left {withheld} unset, since setting it would change what is sent there; \
+             `hatel init --insert` records the stream here and forwards it on"
         );
     }
 
@@ -160,11 +172,12 @@ pub fn run(scope: Scope, print: bool, remove: bool) -> i32 {
     warn_if_hook_missing(&hook_cmd);
 
     if rep.changed() {
-        if let Err(e) = write_atomic(&path, &settings) {
+        if !dry_run && let Err(e) = write_atomic(&path, &settings) {
             eprintln!("init: failed to write {}: {e}", path.display());
             return 1;
         }
-        println!("wired {} ({} scope)", path.display(), scope.key());
+        let wired = if dry_run { "would wire" } else { "wired" };
+        println!("{wired} {} ({} scope)", path.display(), scope.key());
         if !rep.env_added.is_empty() {
             println!("  env:   +{}", rep.env_added.join(", "));
         }
@@ -191,7 +204,9 @@ pub fn run(scope: Scope, print: bool, remove: bool) -> i32 {
             "native telemetry: configure your shell, user or managed settings; project/local scope wires hooks only"
         );
     }
-    println!("verify with `hatel doctor`");
+    if !dry_run {
+        println!("verify with `hatel doctor`");
+    }
 
     // The hooks are in place, but a blocked required key means native telemetry won't be
     // captured — report that as failure so an installer or script can act on it.
@@ -289,7 +304,13 @@ pub fn insert(mode: InsertMode) -> i32 {
     // hooks + the required telemetry env, and reject a structurally malformed env/hooks block here,
     // so neither the config nor the settings file is touched if the settings can't be wired.
     let events = cs::active_events(&registry);
-    let rep = cs::wire(&mut settings, &cs::hook_command(), &events);
+    // Every signal goes to the local receiver once `repoint` has run, so none is withheld.
+    let rep = cs::wire(
+        &mut settings,
+        &cs::hook_command(),
+        &events,
+        &Default::default(),
+    );
     if rep.malformed() {
         eprintln!(
             "init --insert: {} has a malformed env/hooks block — fix it first",
@@ -309,7 +330,7 @@ pub fn insert(mode: InsertMode) -> i32 {
 
     // The destination keeps every signal the general endpoint carried to it, traces included
     // unless their own endpoint already sends them elsewhere.
-    let mut signals = hatel_core::export::default_signals();
+    let mut signals = BTreeSet::from(cs::RECORDED_SIGNALS);
     if !env.contains_key(&cs::otlp_signal_variable(OtlpSignal::Traces, "ENDPOINT")) {
         signals.insert(OtlpSignal::Traces);
     }
@@ -456,7 +477,7 @@ fn warn_if_hook_missing(hook_cmd: &str) {
 
 /// Remove this collector's wiring from a scope (the inverse of wiring). Strips only our hook
 /// entries; leaves the `env` block (Claude Code's native telemetry config) and reports it.
-fn remove_wiring(path: &Path, scope: Scope) -> i32 {
+fn remove_wiring(path: &Path, scope: Scope, dry_run: bool) -> i32 {
     let mut settings = match cs::read_json(path) {
         cs::Load::Found(v) if v.is_object() => v,
         cs::Load::Absent => {
@@ -486,12 +507,13 @@ fn remove_wiring(path: &Path, scope: Scope) -> i32 {
         return 0;
     }
 
-    if let Err(e) = write_atomic(path, &settings) {
+    if !dry_run && let Err(e) = write_atomic(path, &settings) {
         eprintln!("init: failed to write {}: {e}", path.display());
         return 1;
     }
 
-    println!("unwired {} ({} scope)", path.display(), scope.key());
+    let unwired = if dry_run { "would unwire" } else { "unwired" };
+    println!("{unwired} {} ({} scope)", path.display(), scope.key());
     println!("  hooks: -{}", rep.events_cleared.join(", "));
     println!(
         "  env left as-is — Claude Code's native telemetry config; remove by hand if you no longer want it"
@@ -579,12 +601,7 @@ mod insert_tests {
             )]
             .into_iter()
             .collect();
-            let result = repoint(
-                &mut settings,
-                &env,
-                "user",
-                &hatel_core::export::default_signals(),
-            );
+            let result = repoint(&mut settings, &env, "user", &cs::RECORDED_SIGNALS.into());
             if source == "user" {
                 assert!(result.is_ok());
                 assert_eq!(
@@ -610,7 +627,7 @@ mod insert_tests {
         )]
         .into_iter()
         .collect();
-        let mut signals = hatel_core::export::default_signals();
+        let mut signals = BTreeSet::from(cs::RECORDED_SIGNALS);
         assert!(repoint(&mut json!({"env": {}}), &env, "user", &signals).is_ok());
         signals.insert(OtlpSignal::Traces);
         assert!(repoint(&mut json!({"env": {}}), &env, "user", &signals).is_err());

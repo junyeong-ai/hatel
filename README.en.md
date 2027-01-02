@@ -47,7 +47,7 @@ hatel doctor                        # check the wiring
 ```
 
 - Run only what you need. Request cost needs both `init` and `service`.
-- `init` keeps existing hooks and organization destinations.
+- `init` keeps existing hooks and organization destinations, and sends nothing more to another collector. `hatel init --dry-run` only shows what would change.
 - The install script and `hatel service` are for macOS and Linux. On Windows, take the zip from [Releases](https://github.com/junyeong-ai/hatel/releases) and run the receiver yourself with `hatel serve --all`.
 
 ### Connect Codex

@@ -47,7 +47,7 @@ hatel doctor                        # 연결 확인
 ```
 
 - 필요한 것만 실행해도 됩니다. 요청 비용은 `init`과 `service`를 모두 실행해야 모입니다.
-- `init`은 기존 훅과 조직 목적지를 바꾸지 않습니다.
+- `init`은 기존 훅과 조직 목적지를 바꾸지 않고, 다른 수집기로 가는 데이터를 늘리지 않습니다. `hatel init --dry-run`은 무엇이 바뀌는지만 보여 줍니다.
 - 설치 스크립트와 `hatel service`는 macOS와 Linux용입니다. Windows에서는 [릴리스](https://github.com/junyeong-ai/hatel/releases)의 zip 파일을 받고, 수신기는 `hatel serve --all`로 직접 실행합니다.
 
 ### Codex 연결

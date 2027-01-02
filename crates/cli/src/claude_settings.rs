@@ -4,6 +4,7 @@
 //! merge use the same scope discovery and the same structural hook check, so they can never
 //! disagree about what "wired" means.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use hatel_core::OtlpSignal;
@@ -105,19 +106,68 @@ pub fn process_env() -> impl Iterator<Item = (String, String)> {
         .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
 }
 
-/// The native-telemetry `env` block Claude Code reads at session start. The bool marks a
-/// *required* key: if the user already has it set to a different value, native telemetry reaches
-/// no collector at all (it's disabled, or routed to a non-OTLP exporter), so `wire` reports that
-/// as *blocking* rather than advisory. The endpoint and protocol are advisory — a corporate
-/// collector is a legitimate repoint, and `http/json` is required only for *this* receiver, which
-/// the user may not be pointing at.
-const TELEMETRY_ENV: [(&str, &str, bool); 5] = [
-    ("CLAUDE_CODE_ENABLE_TELEMETRY", "1", true),
-    ("OTEL_METRICS_EXPORTER", "otlp", true),
-    ("OTEL_LOGS_EXPORTER", "otlp", true),
-    ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/json", false),
-    ("OTEL_EXPORTER_OTLP_ENDPOINT", DEFAULT_ENDPOINT, false),
+/// The signals the receiver records, and so the ones `wire` has Claude Code send.
+pub const RECORDED_SIGNALS: [OtlpSignal; 2] = [OtlpSignal::Metrics, OtlpSignal::Logs];
+
+/// One variable of the native-telemetry `env` block Claude Code reads at session start.
+struct TelemetryVariable {
+    key: &'static str,
+    value: &'static str,
+    /// Set to another value, it keeps native telemetry from every collector (disabled, or routed to
+    /// a non-OTLP exporter), so `wire` reports that as *blocking* rather than advisory. The endpoint
+    /// and protocol are advisory — a corporate collector is a legitimate repoint, and `http/json`
+    /// is required only for *this* receiver, which the user may not be pointing at.
+    required: bool,
+    /// The signals it starts sending, or changes the encoding of, wherever they go.
+    governs: &'static [OtlpSignal],
+}
+
+const TELEMETRY_ENV: [TelemetryVariable; 5] = [
+    TelemetryVariable {
+        key: "CLAUDE_CODE_ENABLE_TELEMETRY",
+        value: "1",
+        required: true,
+        governs: &RECORDED_SIGNALS,
+    },
+    TelemetryVariable {
+        key: "OTEL_METRICS_EXPORTER",
+        value: "otlp",
+        required: true,
+        governs: &[OtlpSignal::Metrics],
+    },
+    TelemetryVariable {
+        key: "OTEL_LOGS_EXPORTER",
+        value: "otlp",
+        required: true,
+        governs: &[OtlpSignal::Logs],
+    },
+    TelemetryVariable {
+        key: "OTEL_EXPORTER_OTLP_PROTOCOL",
+        value: "http/json",
+        required: false,
+        governs: &RECORDED_SIGNALS,
+    },
+    TelemetryVariable {
+        key: "OTEL_EXPORTER_OTLP_ENDPOINT",
+        value: DEFAULT_ENDPOINT,
+        required: false,
+        governs: &[],
+    },
 ];
+
+/// The recorded signals `env` sends to a collector other than a local receiver, and its endpoint.
+/// One with no endpoint is not among them: `wire` adds the local one.
+pub fn sent_elsewhere(env: &Env) -> BTreeMap<OtlpSignal, String> {
+    RECORDED_SIGNALS
+        .into_iter()
+        .filter_map(|signal| {
+            let (endpoint, _) = env
+                .get(&otlp_signal_variable(signal, "ENDPOINT"))
+                .or_else(|| env.get("OTEL_EXPORTER_OTLP_ENDPOINT"))?;
+            (!is_local_receiver(endpoint)).then(|| (signal, endpoint.clone()))
+        })
+        .collect()
+}
 
 /// Settings scopes in precedence order (lowest first); managed wins.
 const SCOPES: &[&str] = &["user", "project", "local", "managed"];
@@ -171,7 +221,7 @@ pub struct ScopeFile {
     pub load: Load,
 }
 
-pub type Env = std::collections::BTreeMap<String, (String, &'static str)>;
+pub type Env = BTreeMap<String, (String, &'static str)>;
 
 pub fn scope_files() -> Vec<ScopeFile> {
     SCOPES
@@ -791,7 +841,7 @@ pub fn render_hook_snippet(hook_cmd: &str, events: &[&'static str]) -> String {
 fn render_settings_snippet(hook_cmd: &str, events: &[&'static str], telemetry: bool) -> String {
     let env = TELEMETRY_ENV
         .iter()
-        .map(|(k, v, _)| format!("    {k:?}: {v:?}"))
+        .map(|variable| format!("    {:?}: {:?}", variable.key, variable.value))
         .collect::<Vec<_>>()
         .join(",\n");
     // The group is serialized from the same builder `wire` uses, so a snippet pasted into managed
@@ -816,12 +866,14 @@ fn render_settings_snippet(hook_cmd: &str, events: &[&'static str], telemetry: b
 /// `env_conflicts` (a key the user set differently, e.g. a repointed endpoint) is advisory and
 /// legitimate; `env_blocked` (a *required* key set so telemetry can't flow) means the result
 /// isn't functional; `malformed()` means the file is structurally broken where we needed to
-/// merge. All three are left untouched — `wire` never overwrites a user's value.
+/// merge. All three are left untouched — `wire` never overwrites a user's value. `env_withheld`
+/// are keys left unset because adding them would send more to another collector.
 #[derive(Default)]
 pub struct WireReport {
     pub env_added: Vec<&'static str>,
     pub env_conflicts: Vec<(&'static str, String)>,
     pub env_blocked: Vec<(&'static str, String)>,
+    pub env_withheld: Vec<&'static str>,
     pub env_not_object: bool,
     pub events_added: Vec<&'static str>,
     pub events_present: Vec<&'static str>,
@@ -852,20 +904,27 @@ impl WireReport {
 /// Non-destructive by construction: env keys are only *added* when absent (an existing value
 /// that differs — e.g. an endpoint repointed at a corporate collector — is reported, never
 /// overwritten), and each event's hook is *appended* only when our hook isn't already present,
-/// so a user's own hooks survive and a second run is a no-op.
-pub fn wire(settings: &mut Value, hook_cmd: &str, events: &[&'static str]) -> WireReport {
-    wire_settings(settings, hook_cmd, events, true)
+/// so a user's own hooks survive and a second run is a no-op. A key governing a signal in
+/// `elsewhere` ([`sent_elsewhere`]) is not added: what another collector receives is the user's to
+/// decide.
+pub fn wire(
+    settings: &mut Value,
+    hook_cmd: &str,
+    events: &[&'static str],
+    elsewhere: &BTreeMap<OtlpSignal, String>,
+) -> WireReport {
+    wire_settings(settings, hook_cmd, events, Some(elsewhere))
 }
 
 pub fn wire_hooks(settings: &mut Value, hook_cmd: &str, events: &[&'static str]) -> WireReport {
-    wire_settings(settings, hook_cmd, events, false)
+    wire_settings(settings, hook_cmd, events, None)
 }
 
 fn wire_settings(
     settings: &mut Value,
     hook_cmd: &str,
     events: &[&'static str],
-    telemetry: bool,
+    telemetry: Option<&BTreeMap<OtlpSignal, String>>,
 ) -> WireReport {
     let mut rep = WireReport::default();
     let Some(obj) = settings.as_object_mut() else {
@@ -874,10 +933,16 @@ fn wire_settings(
         return rep;
     };
 
-    if telemetry {
+    if let Some(elsewhere) = telemetry {
         match obj.entry("env").or_insert_with(|| json!({})) {
             Value::Object(env) => {
-                for (k, v, required) in TELEMETRY_ENV {
+                for TelemetryVariable {
+                    key: k,
+                    value: v,
+                    required,
+                    governs,
+                } in TELEMETRY_ENV
+                {
                     match env.get(k) {
                         Some(Value::String(existing)) if telemetry_matches(k, existing, v) => {}
                         // A required key set to a different value means native telemetry won't flow
@@ -887,6 +952,9 @@ fn wire_settings(
                             rep.env_blocked.push((k, existing.to_string()))
                         }
                         Some(existing) => rep.env_conflicts.push((k, existing.to_string())),
+                        None if governs.iter().any(|s| elsewhere.contains_key(s)) => {
+                            rep.env_withheld.push(k)
+                        }
                         None => {
                             env.insert(k.to_string(), json!(v));
                             rep.env_added.push(k);
@@ -1057,6 +1125,41 @@ pub fn unwire(settings: &mut Value) -> UnwireReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`super::wire`] where no signal goes to another collector.
+    fn wire(settings: &mut Value, hook_cmd: &str, events: &[&'static str]) -> WireReport {
+        super::wire(settings, hook_cmd, events, &BTreeMap::new())
+    }
+
+    #[test]
+    fn wiring_sends_nothing_new_to_another_collector() {
+        let corp = "https://collector.example.com";
+        let wired = |env: Value| {
+            let mut settings = json!({ "env": env });
+            let env = effective_env(&[scope("user", settings.clone())], []);
+            let report = super::wire(&mut settings, CMD, &EVENTS, &sent_elsewhere(&env));
+            (report.env_withheld, report.events_added.len())
+        };
+        assert_eq!(
+            wired(json!({ "OTEL_EXPORTER_OTLP_ENDPOINT": corp })),
+            (
+                vec![
+                    "CLAUDE_CODE_ENABLE_TELEMETRY",
+                    "OTEL_METRICS_EXPORTER",
+                    "OTEL_LOGS_EXPORTER",
+                    "OTEL_EXPORTER_OTLP_PROTOCOL",
+                ],
+                EVENTS.len()
+            )
+        );
+        let (split, _) = wired(json!({
+            "OTEL_EXPORTER_OTLP_ENDPOINT": DEFAULT_ENDPOINT,
+            "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": corp,
+        }));
+        assert!(split.contains(&"OTEL_LOGS_EXPORTER"));
+        assert!(!split.contains(&"OTEL_METRICS_EXPORTER"));
+        assert!(wired(json!({})).0.is_empty());
+    }
 
     const CMD: &str = "/usr/local/bin/hatel-hook";
 
